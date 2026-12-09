@@ -165,11 +165,16 @@ def run_fleet_runner(
     migration_exit_code: int,
     migration_output: str,
     migration_error: str = "",
+    all_tenants: bool = False,
 ) -> subprocess.CompletedProcess[str]:
+    expected_selection = "--all-tenants" if all_tenants else "--tenant"
+    selection_parameter = "-AllTenants " if all_tenants else "-TenantSlug 'brbots' "
     invoker = (
         "$invoker={ param($FilePath,$ArgumentList,$WorkingDirectory) "
         "if ($ArgumentList[-1] -eq 'heads') { "
         "return [pscustomobject]@{ExitCode=0;StdOut='a8d4e6f2b1c9 (head)';StdErr=''} }; "
+        f"if ($ArgumentList -notcontains '{expected_selection}') {{ "
+        "throw 'unexpected fleet selection' }; "
         "if (-not $env:SMART_CRM_CONTROL_DATABASE_URL -or "
         "-not $env:SMART_CRM_TENANT_SECRET_STORE -or "
         "$env:SMART_CRM_ALLOW_INSECURE_TENANT_LOOPBACK -ne '1') { "
@@ -186,8 +191,8 @@ def run_fleet_runner(
         + f"& {powershell_literal(str(FLEET_RUNNER))} "
         f"-AppRoot {powershell_literal(str(app_root))} "
         f"-EnvFile {powershell_literal(str(env_file))} "
-        "-TenantSlug 'brbots' "
-        f"-EvidencePath {powershell_literal(str(evidence))} "
+        + selection_parameter
+        + f"-EvidencePath {powershell_literal(str(evidence))} "
         "-BackupAcknowledged -NativeProcessInvoker $invoker; "
         "if ($env:SMART_CRM_CONTROL_DATABASE_URL -ne 'parent-control' -or "
         "$env:SMART_CRM_TENANT_SECRET_STORE -ne 'parent-store' -or "
@@ -209,7 +214,10 @@ def run_fleet_runner(
     )
 
 
-def run_fleet_task_invoker(tmp_path: Path, scenario: str) -> subprocess.CompletedProcess[str]:
+def run_fleet_task_invoker(
+    tmp_path: Path, scenario: str, *, all_tenants: bool = False
+) -> subprocess.CompletedProcess[str]:
+    selection_parameter = "-AllTenants" if all_tenants else "-TenantSlug 'brbots'"
     app_root = tmp_path / "smart-crm-v0.3.4"
     runner = app_root / "deploy/manual-windows-pg11/run-fleet-migration.ps1"
     python = app_root / ".venv/Scripts/python.exe"
@@ -260,18 +268,41 @@ function Start-ScheduledTask {{
     }}
     $arguments -match '-AppRoot\s+"([^"]+)"' | Out-Null
     $release = $Matches[1]
-    $arguments -match '-TenantSlug\s+"([^"]+)"' | Out-Null
-    $tenant = $Matches[1]
     $failed = $global:scenario -eq 'failure'
+    if ($arguments -match '-AllTenants') {{
+        $global:selection = 'all'
+        $tenantList = @(
+            [ordered]@{{slug='acme';succeeded=$true;code='migrated'}},
+            [ordered]@{{
+                slug='brbots'
+                succeeded=(-not $failed)
+                code=$(if ($failed) {{'migration_failed'}} else {{'already_current'}})
+            }}
+        )
+        if ($global:scenario -eq 'duplicate') {{
+            $tenantList = @(
+                [ordered]@{{slug='acme';succeeded=$true;code='migrated'}},
+                [ordered]@{{slug='acme';succeeded=$true;code='migrated'}}
+            )
+        }}
+        $selectionValue = $(if ($global:scenario -eq 'single_shape') {{'single'}} else {{'all'}})
+    }}
+    else {{
+        $arguments -match '-TenantSlug\s+"([^"]+)"' | Out-Null
+        $global:selection = $Matches[1]
+        $tenantList = @([ordered]@{{
+            slug=$Matches[1]
+            succeeded=(-not $failed)
+            code=$(if ($failed) {{'migration_failed'}} else {{'migrated'}})
+        }})
+        $selectionValue = 'single'
+    }}
     $payload = [ordered]@{{
         schemaVersion=1
         releasePath=$release
         targetRevision='a8d4e6f2b1c9'
-        tenants=@([ordered]@{{
-            slug=$tenant
-            succeeded=(-not $failed)
-            code=$(if ($failed) {{'migration_failed'}} else {{'migrated'}})
-        }})
+        selection=$selectionValue
+        tenants=$tenantList
         exitCode=$(if ($failed) {{7}} else {{0}})
     }}
     [IO.File]::WriteAllText(
@@ -308,16 +339,17 @@ $secure.MakeReadOnly()
 $user = if ($global:scenario -eq 'wrong_user') {{'HOST\Other'}} else {{'HOST\SmartCRMService'}}
 $credential = New-Object Management.Automation.PSCredential($user, $secure)
 $threw = $false
+$global:output = @()
 try {{
     & {powershell_literal(str(FLEET_TASK_INVOKER))} `
         -AppRoot {powershell_literal(str(app_root))} `
         -EnvFile {powershell_literal(str(env_file))} `
-        -TenantSlug 'brbots' `
+        {selection_parameter} `
         -EvidenceDirectory {powershell_literal(str(evidence_dir))} `
         -ServiceCredential $credential `
         -BackupAcknowledged `
         -TimeoutSeconds 0.03 `
-        -PollMilliseconds 1
+        -PollMilliseconds 1 | ForEach-Object {{ $global:output += [string]$_ }}
 }}
 catch {{
     $threw = $true
@@ -326,6 +358,8 @@ catch {{
 if ($global:scenario -eq 'success') {{
     if ($threw -or -not $global:registered -or -not $global:unregistered) {{ exit 41 }}
     if ($global:registeredUser -ne 'HOST\SmartCRMService') {{ exit 42 }}
+    Write-Output ($global:output -join "`n")
+    Write-Output "TASK_NAME=$global:taskName"
     exit 0
 }}
 if ($global:scenario -eq 'wrong_user') {{
@@ -898,6 +932,7 @@ def test_fleet_runner_writes_atomic_redacted_success_evidence(tmp_path: Path):
         "schemaVersion": 1,
         "releasePath": str(app_root),
         "targetRevision": "a8d4e6f2b1c9",
+        "selection": "single",
         "tenants": [
             {"slug": "brbots", "succeeded": True, "code": "migrated"}
         ],
@@ -1354,3 +1389,124 @@ def test_uvicorn_sees_the_real_user_only_when_the_load_balancer_is_trusted():
     assert _client_seen_by_app(trusted, "1.2.3.4, 203.0.113.9, 10.0.0.5") == "203.0.113.9"
     # Requests not coming through Apache never get their header trusted.
     assert _client_seen_by_app(trusted, "1.2.3.4", peer="198.51.100.20") == "198.51.100.20"
+
+
+def test_fleet_runner_all_tenants_records_every_company(tmp_path: Path):
+    app_root, env_file, evidence = write_fleet_runner_fixture(tmp_path)
+
+    result = run_fleet_runner(
+        app_root,
+        env_file,
+        evidence,
+        migration_exit_code=0,
+        migration_output="acme code=migrated\nbrbots code=already_current",
+        all_tenants=True,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    payload = json.loads(evidence.read_text(encoding="utf-8-sig"))
+    assert payload["selection"] == "all"
+    assert payload["exitCode"] == 0
+    assert payload["tenants"] == [
+        {"slug": "acme", "succeeded": True, "code": "migrated"},
+        {"slug": "brbots", "succeeded": True, "code": "already_current"},
+    ]
+    assert "FLEET_MIGRATION=PASS tenant=acme code=migrated" in result.stdout
+    assert "FLEET_MIGRATION=PASS tenant=brbots code=already_current" in result.stdout
+
+
+def test_fleet_runner_all_tenants_fails_when_any_company_fails(tmp_path: Path):
+    app_root, env_file, evidence = write_fleet_runner_fixture(tmp_path)
+
+    result = run_fleet_runner(
+        app_root,
+        env_file,
+        evidence,
+        migration_exit_code=1,
+        migration_output="acme code=migrated\nbrbots code=revision_mismatch",
+        all_tenants=True,
+    )
+
+    assert result.returncode != 0
+    payload = json.loads(evidence.read_text(encoding="utf-8-sig"))
+    assert payload["tenants"] == [
+        {"slug": "acme", "succeeded": True, "code": "migrated"},
+        {"slug": "brbots", "succeeded": False, "code": "revision_mismatch"},
+    ]
+    assert "brbots (codigo revision_mismatch)" in result.stderr
+    assert "PASS" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("output", "exit_code"),
+    [("", 0), ("acme code=migrated\nacme code=migrated", 0)],
+)
+def test_fleet_runner_all_tenants_rejects_empty_or_duplicated_results(
+    tmp_path: Path, output: str, exit_code: int
+):
+    app_root, env_file, evidence = write_fleet_runner_fixture(tmp_path)
+
+    result = run_fleet_runner(
+        app_root,
+        env_file,
+        evidence,
+        migration_exit_code=exit_code,
+        migration_output=output,
+        all_tenants=True,
+    )
+
+    assert result.returncode != 0
+    payload = json.loads(evidence.read_text(encoding="utf-8-sig"))
+    assert [tenant["succeeded"] for tenant in payload["tenants"]] == [False]
+    assert payload["tenants"][0]["code"] == "fleet_result_invalid"
+
+
+def test_fleet_runner_single_selection_rejects_results_for_other_companies(tmp_path: Path):
+    app_root, env_file, evidence = write_fleet_runner_fixture(tmp_path)
+
+    result = run_fleet_runner(
+        app_root,
+        env_file,
+        evidence,
+        migration_exit_code=0,
+        migration_output="brbots code=migrated\nacme code=migrated",
+    )
+
+    assert result.returncode != 0
+    payload = json.loads(evidence.read_text(encoding="utf-8-sig"))
+    assert payload["tenants"][0]["code"] == "fleet_result_invalid"
+
+
+def test_fleet_task_invoker_all_tenants_validates_every_company(tmp_path: Path):
+    result = run_fleet_task_invoker(tmp_path, "success", all_tenants=True)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FLEET_TASK=PASS tenants=acme=migrated,brbots=already_current" in result.stdout
+    assert "TASK_NAME=SmartCRM-Migrate-smart-crm-v0.3.4-all-" in result.stdout
+
+
+@pytest.mark.parametrize("scenario", ["failure", "duplicate", "single_shape"])
+def test_fleet_task_invoker_all_tenants_rejects_unproven_evidence(
+    tmp_path: Path, scenario: str
+):
+    result = run_fleet_task_invoker(tmp_path, scenario, all_tenants=True)
+
+    assert result.returncode == 9, result.stdout + result.stderr
+
+
+def test_initializer_requires_exactly_one_tenant_selection_and_runbook_uses_all():
+    root = PROJECT_ROOT / "deploy/manual-windows-pg11"
+    initialize = (root / "initialize-and-test.ps1").read_text(encoding="utf-8")
+    readme = (root / "LEIA-ME.md").read_text(encoding="utf-8")
+
+    assert "[switch]$AllTenants" in initialize
+    assert "if ([bool]$AllTenants -eq [bool]$TenantSlug)" in initialize
+    guard = initialize.index("if ([bool]$AllTenants -eq [bool]$TenantSlug)")
+    assert guard < initialize.index("invoke-fleet-migration-task.ps1")
+    assert "-AllTenants `" in readme
+    assert "-TenantSlug brbots `" not in readme
+    assert "tenant=todas" in readme
+    assert "backup-databases.ps1" in readme
+    assert readme.index("## 5.3. Backup de todos os bancos") < readme.index(
+        "## 6. Migrar e trocar a tarefa"
+    )

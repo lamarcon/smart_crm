@@ -5,9 +5,9 @@ param(
     [string]$PsqlPath = "C:\Program Files\PostgreSQL\11\bin\psql.exe",
     [switch]$SharedPostgres,
     [string]$PgHbaPath,
-    [Parameter(Mandatory = $true)]
     [ValidatePattern("^[a-z0-9][a-z0-9-]{0,62}$")]
     [string]$TenantSlug,
+    [switch]$AllTenants,
     [Parameter(Mandatory = $true)]
     [ValidateNotNullOrEmpty()]
     [string]$ExpectedVersion,
@@ -26,6 +26,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "deployment-policy.ps1")
 
+if ([bool]$AllTenants -eq [bool]$TenantSlug) {
+    throw "Informe -AllTenants (todas as empresas) ou um unico -TenantSlug."
+}
 if (-not $BackupAcknowledged) {
     throw "A confirmacao de backup verificado e obrigatoria."
 }
@@ -110,10 +113,16 @@ try {
         -ExpectedRevision "d5f0a8c3e7b2" `
         -DatabaseLabel "controle"
 
+    $fleetSelection = if ($AllTenants) {
+        @{ AllTenants = $true }
+    }
+    else {
+        @{ TenantSlug = $TenantSlug }
+    }
     & (Join-Path $PSScriptRoot "invoke-fleet-migration-task.ps1") `
+        @fleetSelection `
         -AppRoot $AppRoot `
         -EnvFile $EnvFile `
-        -TenantSlug $TenantSlug `
         -EvidenceDirectory $EvidenceDirectory `
         -ServiceCredential $ServiceCredential `
         -BackupAcknowledged `
@@ -158,7 +167,8 @@ try {
             -PollMilliseconds $PollMilliseconds
 
         Write-Output ($readiness.Health | ConvertTo-Json -Compress)
-        Write-Output "LOCAL GATE: PASS release=$ExpectedVersion tenant=$TenantSlug"
+        $gateSelection = if ($AllTenants) { "todas" } else { $TenantSlug }
+        Write-Output "LOCAL GATE: PASS release=$ExpectedVersion tenant=$gateSelection"
     }
     catch {
         $cutoverFailure = $_.Exception.Message

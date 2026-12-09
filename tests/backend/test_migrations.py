@@ -20,7 +20,7 @@ TEST_DATABASE_URL = os.getenv(
     "postgresql+psycopg://smartcrm:smartcrm_local_dev@127.0.0.1:5432/smartcrm_test",
 )
 ACTIVITY_HEAD = "e1c4a7b9d2f6"
-TENANT_HEAD = "c6e3a9f1d7b4"
+TENANT_HEAD = "d8f2b6a4c1e7"
 
 
 def alembic_config(connection=None) -> Config:  # noqa: ANN001

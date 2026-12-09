@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Callable
 from uuid import UUID
@@ -539,7 +539,11 @@ class WorkspaceService:
         principal: PrincipalScope,
         expected_version: int,
         state: WorkspaceState,
+        *,
+        origin: str | None = None,
     ) -> WorkspaceResult:
+        """Save the workspace. ``origin`` (e.g. "assistant") is stamped on the
+        activity events this save produces, so the timeline shows who acted."""
         _require_action(principal, Action.UPDATE)
         repository = self._repository(session, principal)
         pipeline_repository = self._pipeline_repository(session, principal)
@@ -592,7 +596,13 @@ class WorkspaceService:
         activity_repository = self.activity_repository_factory(
             session, principal.workspace_id
         )
-        activity_repository.append_many((*movement_events, *company_events))
+        events = (*movement_events, *company_events)
+        if origin:
+            events = tuple(
+                replace(event, details={**event.details, "origin": origin})
+                for event in events
+            )
+        activity_repository.append_many(events)
         for transition in transitions:
             self.automation_executor.execute_for_transition(
                 session,

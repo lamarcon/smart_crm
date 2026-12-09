@@ -17,8 +17,10 @@ from app.control_database import ControlDatabase, ControlRepository
 from app.mail import (
     MailDeliveryError,
     MailSender,
+    OutboundMessage,
     render_invitation_email,
     render_password_reset_email,
+    render_welcome_email,
 )
 from app.i18n import SUPPORTED_LOCALES, read_user_locale, write_user_locale
 from app.models import AccountActionToken, CrmUser, Team, Workspace
@@ -532,6 +534,21 @@ class AccountAccessService:
             role=prepared.role,
             message=prepared.message,
         )
+        return self._send_invitation(
+            tenant_id,
+            prepared,
+            message,
+            resolve_workspace=lambda session: self._workspace_id(session, actor),
+        )
+
+    def _send_invitation(
+        self,
+        tenant_id: UUID,
+        prepared: _PreparedInvitation,
+        message: OutboundMessage,
+        *,
+        resolve_workspace: Callable[[Session], str],
+    ) -> InvitationResult:
         delivery_status = "sent"
         failure_code = None
         try:
@@ -544,7 +561,7 @@ class AccountAccessService:
         record_failed = False
         try:
             with self._router.tenant_session_scope(tenant_id) as session:
-                workspace_id = self._workspace_id(session, actor)
+                workspace_id = resolve_workspace(session)
                 self._account_action_repository_factory(
                     session, workspace_id
                 ).mark_delivery(
@@ -592,6 +609,131 @@ class AccountAccessService:
         self._admit_invitation(tenant, actor, normalized.email, source_ip)
         prepared = self._prepare_invitation(tenant_id, actor, normalized)
         return self._deliver(tenant_id, actor, tenant, prepared, source_ip)
+
+    def invite_first_administrator(
+        self,
+        tenant_id: UUID,
+        *,
+        name: str,
+        email: str,
+        locale: str = "pt-BR",
+    ) -> InvitationResult:
+        """Send the welcome e-mail of a company created by provisioning.
+
+        Its administrator is created as a pending account that defines the
+        password through the e-mail link. Calling it again re-sends the e-mail
+        with a new link, until anyone in the company has an active account.
+        """
+
+        normalized = self._normalized_command(
+            InvitationCommand(
+                name=name,
+                email=email,
+                job_title="",
+                team_id=None,
+                role="Administrador",
+                locale=locale,
+            )
+        )
+        tenant = self._tenant(tenant_id)
+        prepared = self._prepare_first_administrator(tenant_id, normalized)
+        self._record(
+            event_type=f"invitation.{prepared.action}",
+            tenant_id=tenant_id,
+            user_id=prepared.user_id,
+            correlation_parts=("first-administrator", prepared.token_id),
+            outcome_code="pending_delivery",
+            occurred_at=self._clock(),
+        )
+        message = render_welcome_email(
+            tenant.display_name,
+            prepared.email,
+            (
+                f"{self._public_origin}/{tenant.slug}/accept-invite"
+                f"#token={prepared.raw_token}"
+            ),
+            prepared.locale,
+            recipient_name=prepared.name,
+        )
+        return self._send_invitation(
+            tenant_id,
+            prepared,
+            message,
+            resolve_workspace=self._public_workspace_id,
+        )
+
+    def _prepare_first_administrator(
+        self,
+        tenant_id: UUID,
+        command: InvitationCommand,
+    ) -> _PreparedInvitation:
+        raw_token = self._token_factory()
+        if not raw_token:
+            raise AccountAccessValidationError("token generation failed")
+        now = self._clock()
+        with self._router.tenant_session_scope(tenant_id) as session:
+            workspace_id = self._public_workspace_id(session)
+            workspace = self._lock_workspace(session, workspace_id)
+            active_accounts = session.scalar(
+                select(func.count())
+                .select_from(CrmUser)
+                .where(
+                    CrmUser.workspace_id == workspace_id,
+                    CrmUser.deleted_at.is_(None),
+                    CrmUser.status == "Ativo",
+                )
+            )
+            if active_accounts:
+                raise AccountAlreadyActiveError("company already has an active account")
+            user = self._account_by_email(session, workspace_id, command.email)
+            created = user is None
+            if user is None:
+                user = CrmUser(
+                    id=f"admin-{uuid4().hex}",
+                    workspace_id=workspace_id,
+                    name=command.name,
+                    email=command.email,
+                    normalized_email=command.email,
+                    password_hash=None,
+                    auth_enabled=False,
+                    auth_version=0,
+                    job_title="",
+                    team_id=None,
+                    role="Administrador",
+                    status="Pendente",
+                    invited_at=now,
+                    payload={},
+                )
+                session.add(user)
+            elif user.status != "Pendente":
+                raise InvitationStateError("account cannot be invited")
+            else:
+                user.name = command.name
+                user.role = "Administrador"
+                user.password_hash = None
+                user.auth_enabled = False
+                user.invited_at = now
+            session.flush()
+            write_user_locale(session, workspace_id, user.id, command.locale)
+            token = self._account_action_repository_factory(session, workspace_id).create_token(
+                user_id=user.id,
+                purpose="invitation",
+                token_digest=self._token_digest("invitation", raw_token),
+                expires_at=now + INVITATION_TTL,
+                created_by_user_id=None,
+                now=now,
+            )
+            return _PreparedInvitation(
+                user_id=user.id,
+                email=user.normalized_email or command.email,
+                token_id=token.id,
+                raw_token=raw_token,
+                action="created" if created else "resent",
+                workspace_version=self._advance_workspace_version(workspace),
+                locale=command.locale,
+                name=user.name or "",
+                role="Administrador",
+            )
 
     def resend_invitation(
         self,

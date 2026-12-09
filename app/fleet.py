@@ -24,6 +24,9 @@ from app.security.secrets import SecretError, SecretProvider
 
 
 _REVISION_PATTERN = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
+# Companies whose database is in service (or may be reactivated). Databases
+# still provisioning or failed are brought to head by their own provisioning.
+MIGRATABLE_STATUSES = ("active", "inactive")
 
 
 class FleetOperationError(RuntimeError):
@@ -91,6 +94,17 @@ class FleetService:
             for tenant in chosen:
                 session.expunge(tenant)
             return chosen
+
+    def migratable_slugs(self) -> list[str]:
+        """Every company a release deploy must migrate, in a stable order."""
+        with self._control_database.session_scope() as session:
+            return list(
+                session.scalars(
+                    select(ControlTenant.slug)
+                    .where(ControlTenant.status.in_(MIGRATABLE_STATUSES))
+                    .order_by(ControlTenant.slug)
+                )
+            )
 
     def _engine(self, tenant: ControlTenant):  # noqa: ANN201
         database_url = self._secret_provider.get_database_secret(tenant.secret_ref)

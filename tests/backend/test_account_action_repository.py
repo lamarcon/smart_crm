@@ -25,7 +25,7 @@ TEST_DATABASE_URL = os.getenv(
     "SMART_CRM_TEST_DATABASE_URL",
     "postgresql+psycopg://smartcrm:smartcrm_local_dev@127.0.0.1:5432/smartcrm_test",
 )
-TENANT_HEAD = "c6e3a9f1d7b4"
+TENANT_HEAD = "d8f2b6a4c1e7"
 WORKSPACE_ID = "default"
 NOW = datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc)
 

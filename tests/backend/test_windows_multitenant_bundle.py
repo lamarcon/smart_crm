@@ -201,3 +201,46 @@ def test_runtime_collection_includes_smtp_deployment_files() -> None:
         "deploy/manual-windows-pg11/set-smtp-password.ps1",
     } <= required
     assert not any(name.endswith("smtp-password.bin") for name in files)
+
+
+def test_company_creation_script_is_packaged_and_runs_only_as_the_service_account() -> None:
+    files = {path.as_posix() for path in builder.collect_runtime_files(PROJECT_ROOT)}
+    required = {path.as_posix() for path in builder.REQUIRED_DEPLOYMENT_FILES}
+    for name in (
+        "app/services/company_provisioning.py",
+        "deploy/manual-windows-pg11/create-company.ps1",
+    ):
+        assert name in files and name in required
+
+    script = (PROJECT_ROOT / "deploy/manual-windows-pg11/create-company.ps1").read_text(
+        encoding="utf-8"
+    )
+    for token in (
+        'GetCurrent().Name',
+        '-ine "SmartCRMService"',
+        "Read-SmartCrmEnvironment",
+        "Get-SmartCrmSmtpEnvironmentKeys",
+        "app.admin_cli create-company",
+        "app.admin_cli set-provisioner-secret",
+        "CREATE_COMPANY=PASS",
+        "PROVISIONER_SECRET=PASS",
+    ):
+        assert token in script, token
+    # Never the legacy BRBots database password, never a secret on the command line.
+    assert "SMART_CRM_DB_PASSWORD" not in script
+    assert "smartcrm_provisioner:" not in script
+
+    readme = (PROJECT_ROOT / "deploy/manual-windows-pg11/LEIA-ME.md").read_text(encoding="utf-8")
+    section = readme.split("## 10. Proximas empresas", 1)[1]
+    for token in (
+        "CREATE ROLE smartcrm_provisioner LOGIN CREATEDB CREATEROLE NOSUPERUSER;",
+        "GRANT smartcrm_tenants TO smartcrm_provisioner WITH ADMIN OPTION;",
+        "host sameuser +smartcrm_tenants 127.0.0.1/32 md5",
+        "host sameuser +smartcrm_tenants 0.0.0.0/0 reject",
+        "-StoreProvisionerSecret",
+        "PROVISIONER_SECRET=PASS",
+        "CREATE_COMPANY=PASS slug=acme",
+        "company_already_in_use",
+        "pg_reload_conf",
+    ):
+        assert token in section, token

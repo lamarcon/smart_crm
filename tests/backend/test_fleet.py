@@ -24,7 +24,7 @@ TEST_DATABASE_URL = os.getenv(
     "SMART_CRM_TEST_DATABASE_URL",
     "postgresql+psycopg://smartcrm:smartcrm_local_dev@127.0.0.1:5432/smartcrm_test",
 )
-TENANT_HEAD = "c6e3a9f1d7b4"
+TENANT_HEAD = "d8f2b6a4c1e7"
 PREVIOUS_TENANT_HEAD = "a8d4e6f2b1c9"
 OLD_REVISION = "9f7a2c31d5e8"
 
@@ -550,3 +550,16 @@ def test_web_routes_never_expose_fleet_migration(fleet_setup) -> None:  # noqa: 
     paths = {route.path for route in create_app().routes}
 
     assert not any("fleet" in path or "migrate" in path for path in paths)
+
+
+def test_deploy_selection_covers_active_and_inactive_companies_only(fleet_setup) -> None:  # noqa: ANN001
+    service, control, _secrets, tenant_ids, _tenant_urls = fleet_setup
+    with control.session_scope() as session:
+        ControlRepository(session).transition_tenant(tenant_ids["outage"], "inactive")
+
+    slugs = service.migratable_slugs()
+
+    assert slugs == sorted(slugs)
+    assert "cliente-outage" in slugs  # inactive companies may be reactivated
+    assert "cliente-old" not in slugs  # still provisioning: owns its own migration
+    assert {"cliente-ready", "cliente-upgrade", "cliente-unselected"} <= set(slugs)

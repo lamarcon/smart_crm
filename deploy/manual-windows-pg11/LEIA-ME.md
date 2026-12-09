@@ -32,8 +32,9 @@ Quando a tarefa `SmartCRM` ja roda uma release multiempresa como `SmartCRMServic
 3. secao 3.1 apenas para obter `$pgHbaPath` (as regras ja existem);
 4. secao 4 (instalar sem publicar);
 5. secao 5.1, se o `server.env` ainda nao tem SMTP;
-6. secao 6 (migrar e trocar a tarefa);
-7. secao 8 (UAT), incluindo um convite e uma recuperacao de senha de teste.
+6. secao 5.3 (backup de todos os bancos com o script da release nova);
+7. secao 6 (migrar e trocar a tarefa, com `-AllTenants`);
+8. secao 8 (UAT), incluindo um convite e uma recuperacao de senha de teste.
 
 As secoes 2, 5 e 7 ja foram feitas no primeiro corte e nao se repetem. Para conferir o estado antes de comecar, sem alterar nada:
 
@@ -53,6 +54,7 @@ Antes de qualquer comando em producao, registre:
 - release ativa atual e caminho para rollback;
 - backup consistente do `smartcrm`, hash e ensaio de restauracao;
 - backup do `smartcrm_control`, se ja existir;
+- backup de cada empresa criada automaticamente (`sc_<slug>`, secao 10);
 - exportacao da tarefa `SmartCRM`, `server.env` e configuracao Apache;
 - responsavel por executar e responsavel por validar o UAT.
 
@@ -416,6 +418,16 @@ Stop-ScheduledTask -TaskName SmartCRM; Start-ScheduledTask -TaskName SmartCRM
 
 O Apache (`127.0.0.1`) continua sempre confiavel; so os enderecos listados podem informar o IP do usuario, e um cabecalho forjado pelo proprio usuario e ignorado. Releases anteriores nao conhecem a chave: para voltar a uma delas, remova a linha antes do rollback. Sem a linha, o comportamento e o de hoje.
 
+## 5.3. Backup de todos os bancos
+
+Com a release nova ja copiada (secao 3), numa janela PowerShell de administrador:
+
+```powershell
+& "$releaseRoot\deploy\manual-windows-pg11\backup-databases.ps1"
+```
+
+O script pede a senha do usuario `postgres` (digite voce mesmo; ela nao e gravada) e faz `pg_dump -Fc` de `smartcrm`, `smartcrm_control` e de cada `sc_<slug>` que existir, em `C:\ProgramData\SmartCRM\backups\pre-deploy-<data>`. Cada arquivo e conferido com `pg_restore --list` e o `manifest.json` guarda tamanho e SHA-256. O resultado obrigatorio e `BACKUP=PASS databases=<N> path=...`, com `N` igual a 2 mais o numero de empresas criadas pela secao 10. Sem `BACKUP=PASS`, pare: o `-BackupAcknowledged` da secao 6 so vale com esse backup.
+
 ## 6. Migrar e trocar a tarefa na janela autorizada
 
 Este passo altera os dois schemas e troca a tarefa que atende a porta 8080. Execute somente dentro da janela aprovada.
@@ -432,7 +444,7 @@ $expectedVersion = (& "$releaseRoot\.venv\Scripts\python.exe" `
     -EnvFile C:\ProgramData\SmartCRM\server.env `
     -SharedPostgres `
     -PgHbaPath $pgHbaPath `
-    -TenantSlug brbots `
+    -AllTenants `
     -ExpectedVersion $expectedVersion `
     -BackupAcknowledged `
     -ServiceCredential $serviceCredential
@@ -441,15 +453,15 @@ $expectedVersion = (& "$releaseRoot\.venv\Scripts\python.exe" `
 O inicializador executa, nesta ordem:
 
 1. `alembic-control.ini` ate `d5f0a8c3e7b2` e confirma exatamente esse head;
-2. executa a migracao tenant ate o head empacotado (`c6e3a9f1d7b4`) por uma tarefa temporaria sob `SmartCRMService`, usando `FleetService` e os segredos DPAPI;
-3. exige evidencia de que o tenant e o perfil central chegaram ao mesmo head antes de alterar a tarefa web;
+2. executa a migracao tenant ate o head empacotado (`d8f2b6a4c1e7`) de **todas** as empresas ativas ou inativas registradas no controle (a BRBots e cada `sc_<slug>`) por uma tarefa temporaria sob `SmartCRMService`, usando `FleetService` e os segredos DPAPI;
+3. exige evidencia de que cada empresa e o seu perfil central chegaram ao mesmo head antes de alterar a tarefa web; se uma unica empresa falhar, a tarefa web nao e trocada e o erro aponta a empresa e o codigo (as que ja migraram continuam compativeis com a release atual so se a migracao for aditiva; na duvida, siga a secao 9);
 4. exporta a tarefa anterior para a pasta de recuperacao, para a tarefa e confirma que a porta 8080 foi liberada;
 5. registra a tarefa `SmartCRM` na release imutavel usando `SmartCRMService`;
 6. aceita sucesso somente quando a tarefa, `http://127.0.0.1:8080/health` e `/api/version` comprovam a release esperada.
 
 A revisao corretiva `a8d4e6f2b1c9` repara de forma idempotente funil e payloads
 incompletos sob FORCE RLS, sem SQL manual. A linhagem tenant desta release termina em
-`c6e3a9f1d7b4`, que cria `api_tokens` (tokens pessoais da API v1: cada token age com o perfil atual do seu usuario, so leitura ou leitura e escrita; guarda apenas o hash, com RLS); antes dela, `b8d2f4a6c9e1`, que permite mostrar um funil como aba propria no menu (com icone) e criar campos personalizados de um funil so e de Produtos; antes dela, `f5b2d8e4a6c3` permite varios funis de Negocios por empresa (ordem e arquivamento de funis; gatilhos de etapa passam a respeitar o funil do Negocio); antes dela, `e1a7c3f9b2d4` transforma os orcamentos do Negocio em itens com "valor adicional" (Negocios sem orcamento guardam o valor atual como adicional; os com orcamento passam a valer a soma dos itens) e aceita a permissao "price"; antes dela, `c4e8a2f6b9d1` cria `role_permissions` (permissoes por perfil, modulo e acao configuradas na tela Permissoes, com RLS; sem linhas, cada perfil segue as regras padrao); antes dela, `f2b8d4a6c1e9` passa a aceitar portugues de Portugal (`pt-PT`) no idioma do usuario; antes dela, `e9a4c2b7d1f3` acrescenta o idioma de cada usuario (`crm_users.locale`: `pt-BR`, `en` ou `es`; os usuarios existentes ficam em `pt-BR`); antes dela, `d7e1b3c9a2f4` cria o catalogo de produtos (`products`, ligado aos orcamentos) e as chaves de captacao de Leads (`lead_intake_keys`), ambos com RLS; antes dela, `c3d9a1f4b7e2` acrescenta moeda (`BRL`/`USD`/`EUR`) e cotacao congelada aos Negocios; antes dela, `b4e2c9a7d6f1` cria `account_action_tokens` (convites e recuperacao de senha) com RLS. Nao execute
+`d8f2b6a4c1e7`, que cria as tabelas do assistente de IA (`ai_conversations`, `ai_messages` e `ai_pending_actions`: conversas privadas de cada usuario, apagadas apos 90 dias, com o consumo de tokens de cada resposta e as alteracoes propostas pela IA, que so rodam depois que o usuario confirma e expiram em 15 minutos; todas com RLS); antes dela, `c6e3a9f1d7b4`, que cria `api_tokens` (tokens pessoais da API v1: cada token age com o perfil atual do seu usuario, so leitura ou leitura e escrita; guarda apenas o hash, com RLS); antes dela, `b8d2f4a6c9e1`, que permite mostrar um funil como aba propria no menu (com icone) e criar campos personalizados de um funil so e de Produtos; antes dela, `f5b2d8e4a6c3` permite varios funis de Negocios por empresa (ordem e arquivamento de funis; gatilhos de etapa passam a respeitar o funil do Negocio); antes dela, `e1a7c3f9b2d4` transforma os orcamentos do Negocio em itens com "valor adicional" (Negocios sem orcamento guardam o valor atual como adicional; os com orcamento passam a valer a soma dos itens) e aceita a permissao "price"; antes dela, `c4e8a2f6b9d1` cria `role_permissions` (permissoes por perfil, modulo e acao configuradas na tela Permissoes, com RLS; sem linhas, cada perfil segue as regras padrao); antes dela, `f2b8d4a6c1e9` passa a aceitar portugues de Portugal (`pt-PT`) no idioma do usuario; antes dela, `e9a4c2b7d1f3` acrescenta o idioma de cada usuario (`crm_users.locale`: `pt-BR`, `en` ou `es`; os usuarios existentes ficam em `pt-BR`); antes dela, `d7e1b3c9a2f4` cria o catalogo de produtos (`products`, ligado aos orcamentos) e as chaves de captacao de Leads (`lead_intake_keys`), ambos com RLS; antes dela, `c3d9a1f4b7e2` acrescenta moeda (`BRL`/`USD`/`EUR`) e cotacao congelada aos Negocios; antes dela, `b4e2c9a7d6f1` cria `account_action_tokens` (convites e recuperacao de senha) com RLS. Nao execute
 `alembic.ini` diretamente e nao altere `expected_tenant_revision` manualmente.
 
 Qualquer falha antes da troca deixa a tarefa atual intacta. Se uma falha ocorrer
@@ -461,7 +473,7 @@ O resultado obrigatorio e:
 
 ```text
 {"status":"ok"}
-LOCAL GATE: PASS release=<VERSAO> tenant=brbots
+LOCAL GATE: PASS release=<VERSAO> tenant=todas
 ```
 
 ## 7. Registrar a BRBots e criar o primeiro administrador
@@ -544,11 +556,67 @@ Se o gate local falhar, mantenha o Apache inalterado e nao publique. Se a troca 
 1. pare a tarefa `SmartCRM`;
 2. preserve logs, `server.env`, segredos DPAPI e evidencias; ao voltar para uma release sem SMTP, restaure `server.env.pre-smtp` (secao 5.1);
 3. restaure a tarefa anterior ou registre novamente `install-scheduled-task.ps1` com o caminho exato da release anterior e a mesma `SmartCRMService`;
-4. se a versao anterior nao for compativel com os schemas migrados, restaure os backups verificados de `smartcrm` e `smartcrm_control` somente com autorizacao explicita de rollback;
+4. se a versao anterior nao for compativel com os schemas migrados, restaure os backups verificados da secao 5.3 (`smartcrm`, `smartcrm_control` e cada `sc_<slug>`) somente com autorizacao explicita de rollback;
 5. valide loopback, Apache e contagens antes de reabrir o acesso.
 
 Nao use `git reset --hard`, nao execute downgrade Alembic improvisado e nao apague nenhum database. Rollback de um tenant nunca redireciona para o banco de outro tenant.
 
-## 10. Proximas empresas
+## 10. Proximas empresas (criacao automatica)
 
-Cada nova empresa recebe outro slug e outro PostgreSQL exclusivo. O operador cria database/role no servidor escolhido, migra ate `f5b2d8e4a6c3` pelo fluxo de frota, cadastra um `secret_ref` opaco via `register-tenant` e ativa o primeiro administrador via prompt. Bancos remotos usam TLS `verify-full` com CA. Nao existe descoberta automatica de bancos e o navegador nunca escolhe o DSN ou o tenant autenticado.
+Cada empresa tem um database e uma role proprios no mesmo PostgreSQL, chamados `sc_<slug>` (por exemplo `sc_acme` para `/acme`). Quem os cria e a role restrita `smartcrm_provisioner`, que pode criar databases e roles, mas nao e superusuario. A senha de cada `sc_<slug>` e aleatoria, nunca aparece na tela e fica somente no cofre DPAPI de `SmartCRMService`. O navegador nunca escolhe o DSN.
+
+### 10.1. Preparar uma unica vez
+
+Como Administrador, crie as roles com o `postgres` (a senha e digitada por voce no prompt):
+
+```powershell
+& "C:\Program Files\PostgreSQL\11\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres
+```
+
+```sql
+CREATE ROLE smartcrm_tenants NOLOGIN;
+CREATE ROLE smartcrm_provisioner LOGIN CREATEDB CREATEROLE NOSUPERUSER;
+GRANT smartcrm_tenants TO smartcrm_provisioner WITH ADMIN OPTION;
+\password smartcrm_provisioner
+```
+
+Copie `pg_hba.conf` para `pg_hba.conf.pre-provisioning` e acrescente, logo depois das quatro linhas da fronteira do Smart CRM, as regras abaixo. Cada empresa so entra no proprio database e somente pelo loopback; `DW_CMS` e `DW_PRODUTOS` nao sao afetados:
+
+```text
+host sameuser +smartcrm_tenants 127.0.0.1/32 md5
+host sameuser +smartcrm_tenants ::1/128 md5
+host postgres smartcrm_provisioner 127.0.0.1/32 md5
+host all smartcrm_provisioner 0.0.0.0/0 reject
+host all smartcrm_provisioner ::/0 reject
+host sameuser +smartcrm_tenants 0.0.0.0/0 reject
+host sameuser +smartcrm_tenants ::/0 reject
+```
+
+Recarregue com `SELECT pg_reload_conf();` no mesmo `psql` do `postgres`.
+
+Abra o PowerShell como `SmartCRMService` (`runas /user:NOME-DO-SERVIDOR\SmartCRMService powershell.exe`), defina `$releaseRoot` com a release ativa e guarde a conexao do provisionador:
+
+```powershell
+& "$releaseRoot\deploy\manual-windows-pg11\create-company.ps1" -AppRoot $releaseRoot -StoreProvisionerSecret
+```
+
+No prompt `Provisioner database secret:` cole `postgresql+psycopg://smartcrm_provisioner:<senha>@127.0.0.1:5432/postgres?connect_timeout=5`. O comando confere que a role nao e superusuario, que pode criar databases e roles e que administra `smartcrm_tenants`. O resultado obrigatorio e `PROVISIONER_SECRET=PASS`.
+
+### 10.2. Criar uma empresa
+
+Na mesma janela de `SmartCRMService`:
+
+```powershell
+& "$releaseRoot\deploy\manual-windows-pg11\create-company.ps1" -AppRoot $releaseRoot `
+    -Slug acme -DisplayName "ACME Ltda" `
+    -AdminEmail joao@acme.com.br -AdminName "Joao Silva"
+```
+
+O comando cria a role e o database, guarda o segredo, registra a empresa, migra ate o head empacotado, ativa a empresa e envia ao administrador o e-mail "O Smart Control da ACME Ltda esta pronto" com o link para criar a senha (validade de 48 horas). O resultado obrigatorio e `CREATE_COMPANY=PASS slug=acme`.
+
+- Codigo de saida 3 (`welcome_email=failed`): a empresa foi criada, mas o e-mail nao saiu. Corrija o SMTP e rode o mesmo comando.
+- Codigo de saida 1 (`status=failed code=...`): nada fica pela metade sem registro. Corrija a causa e rode o mesmo comando; ele continua de onde parou e troca a senha da role antes de guardar o segredo de novo.
+- Enquanto o administrador nao criar a senha, rodar o comando de novo reenvia o e-mail com um link novo (o anterior deixa de valer). Depois disso o comando recusa com `company_already_in_use`.
+- O mesmo slug com outro nome de empresa e recusado com `company_already_exists`.
+
+A partir daqui a empresa entra sozinha nos deploys: o backup da secao 5.3 inclui o `sc_<slug>` e a secao 6 (`-AllTenants`) migra o banco dela junto com os demais.

@@ -22,9 +22,11 @@ def _parser() -> argparse.ArgumentParser:
 
     preflight = commands.add_parser("preflight")
     preflight.add_argument("--tenant", action="append", default=[])
+    preflight.add_argument("--all-tenants", action="store_true")
 
     migrate = commands.add_parser("migrate")
     migrate.add_argument("--tenant", action="append", default=[])
+    migrate.add_argument("--all-tenants", action="store_true")
     migrate.add_argument("--backup-acknowledged", action="store_true")
     migrate.add_argument("--confirmed", action="store_true")
     return parser
@@ -44,7 +46,9 @@ def _default_service() -> FleetService:
 
 
 def _validate_request(args: argparse.Namespace) -> str | None:
-    if not args.tenant:
+    if args.all_tenants and args.tenant:
+        return "use either --tenant or --all-tenants"
+    if not args.tenant and not args.all_tenants:
         return "explicit tenant selection is required"
     if args.command == "migrate" and not args.backup_acknowledged:
         return "verified backup acknowledgement is required"
@@ -66,12 +70,18 @@ def main(
 
     try:
         service = service_factory()
+        selectors = list(args.tenant)
+        if args.all_tenants:
+            selectors = service.migratable_slugs()
+            if not selectors:
+                print("no company is registered for migration", file=sys.stderr)
+                return 2
         if args.command == "preflight":
-            print(format_preflight(service.preflight(args.tenant)))
+            print(format_preflight(service.preflight(selectors)))
             return 0
 
         results = service.migrate(
-            args.tenant,
+            selectors,
             target_revision=service.packaged_head(),
             backup_acknowledged=True,
             confirmed=True,

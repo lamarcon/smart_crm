@@ -49,5 +49,11 @@
   "Enviado pelo Smart Control em nome da {company}. Se você não pediu a redefinição, ignore este e-mail: sua senha atual continua valendo.": "Enviado pelo Smart Control em nome da {company}. Se não pediu a redefinição, ignore este e-mail: a sua palavra-passe atual continua válida.",
   "Seu login": "O seu login",
   "Seu perfil não pode alterar o preço dos itens nem dar desconto.": "O seu perfil não pode alterar o preço dos itens nem dar desconto.",
-  "Use um nome de funil entre 1 e 80 caracteres.": "Utilize um nome de funil entre 1 e 80 caracteres."
+  "Use um nome de funil entre 1 e 80 caracteres.": "Utilize um nome de funil entre 1 e 80 caracteres.",
+  "O Smart Control da {company} está pronto": "O Smart Control da {company} já está disponível",
+  "sua empresa no Smart Control": "a sua empresa no Smart Control",
+  "O Smart Control da {company} está pronto e você é o administrador. Crie sua senha para entrar e convidar sua equipe.": "O Smart Control da {company} já está disponível e é o administrador. Crie a sua palavra-passe para entrar e convidar a sua equipa.",
+  "Criar minha senha": "Criar a minha palavra-passe",
+  "O link vale por 48 horas. Depois disso, peça um novo link ao suporte do Smart Control.": "A ligação é válida durante 48 horas. Depois disso, peça uma nova ligação ao suporte do Smart Control.",
+  "Enviado pelo Smart Control ao administrador da {company}. Se você não contratou o Smart Control, ignore este e-mail.": "Enviado pelo Smart Control ao administrador da {company}. Se não contratou o Smart Control, ignore este e-mail."
 }

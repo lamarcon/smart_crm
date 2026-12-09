@@ -1,12 +1,14 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = "Single")]
 param(
     [Parameter(Mandatory = $true)]
     [string]$AppRoot,
     [Parameter(Mandatory = $true)]
     [string]$EnvFile,
-    [Parameter(Mandatory = $true)]
+    [Parameter(Mandatory = $true, ParameterSetName = "Single")]
     [ValidatePattern("^[a-z0-9][a-z0-9-]{0,62}$")]
     [string]$TenantSlug,
+    [Parameter(Mandatory = $true, ParameterSetName = "All")]
+    [switch]$AllTenants,
     [string]$EvidenceDirectory = "C:\ProgramData\SmartCRM\deploy",
     [Parameter(Mandatory = $true)]
     [PSCredential]$ServiceCredential,
@@ -53,7 +55,8 @@ function Assert-SmartCrmFleetTaskEvidence {
     param(
         [object]$Evidence,
         [string]$ExpectedReleasePath,
-        [string]$ExpectedTenant
+        [string]$ExpectedTenant,
+        [switch]$ExpectAllTenants
     )
     foreach ($propertyName in @(
         "schemaVersion", "releasePath", "targetRevision", "tenants", "exitCode"
@@ -69,21 +72,38 @@ function Assert-SmartCrmFleetTaskEvidence {
         throw "Evidencia da migracao nao corresponde a operacao solicitada."
     }
     $tenants = @($Evidence.tenants)
-    if ($tenants.Count -ne 1) {
-        throw "Evidencia da migracao possui selecao tenant inesperada."
-    }
-    $tenant = $tenants[0]
-    foreach ($propertyName in @("slug", "succeeded", "code")) {
-        if ($null -eq $tenant.PSObject.Properties[$propertyName]) {
-            throw "Resultado tenant da migracao esta incompleto."
+    if ($ExpectAllTenants) {
+        if ($null -eq $Evidence.PSObject.Properties["selection"] -or
+            [string]$Evidence.selection -cne "all" -or
+            $tenants.Count -lt 1) {
+            throw "Evidencia da migracao possui selecao tenant inesperada."
         }
     }
-    if ([string]$tenant.slug -cne $ExpectedTenant -or
-        $tenant.succeeded -ne $true -or
-        [string]$tenant.code -notin @("migrated", "already_current")) {
-        throw "Resultado tenant da migracao nao comprova sucesso."
+    elseif ($tenants.Count -ne 1) {
+        throw "Evidencia da migracao possui selecao tenant inesperada."
     }
+    $seen = @{}
+    foreach ($tenant in $tenants) {
+        foreach ($propertyName in @("slug", "succeeded", "code")) {
+            if ($null -eq $tenant.PSObject.Properties[$propertyName]) {
+                throw "Resultado tenant da migracao esta incompleto."
+            }
+        }
+        $slug = [string]$tenant.slug
+        if ($slug -notmatch "^[a-z0-9][a-z0-9-]{0,62}$" -or $seen.ContainsKey($slug)) {
+            throw "Evidencia da migracao possui selecao tenant inesperada."
+        }
+        $seen[$slug] = $true
+        if ((-not $ExpectAllTenants -and $slug -cne $ExpectedTenant) -or
+            $tenant.succeeded -ne $true -or
+            [string]$tenant.code -notin @("migrated", "already_current")) {
+            throw "Resultado tenant da migracao nao comprova sucesso."
+        }
+    }
+    return @($tenants | ForEach-Object { "$($_.slug)=$($_.code)" })
 }
+
+$selectionToken = if ($AllTenants) { "all" } else { $TenantSlug }
 
 New-Item -ItemType Directory -Path $EvidenceDirectory -Force | Out-Null
 $releaseToken = [System.IO.Path]::GetFileName($AppRoot.TrimEnd('\'))
@@ -92,10 +112,10 @@ if ($releaseToken.Length -gt 48) {
     $releaseToken = $releaseToken.Substring(0, 48)
 }
 $operationId = [guid]::NewGuid().ToString("N").Substring(0, 12)
-$taskName = "SmartCRM-Migrate-$releaseToken-$TenantSlug-$operationId"
+$taskName = "SmartCRM-Migrate-$releaseToken-$selectionToken-$operationId"
 $operationDirectory = Join-Path `
     $EvidenceDirectory `
-    "$releaseToken-$TenantSlug-$operationId"
+    "$releaseToken-$selectionToken-$operationId"
 New-Item -ItemType Directory -Path $operationDirectory -ErrorAction Stop | Out-Null
 & icacls `
     $operationDirectory `
@@ -117,7 +137,7 @@ $arguments = @(
     ('-File "{0}"' -f $runner),
     ('-AppRoot "{0}"' -f $AppRoot),
     ('-EnvFile "{0}"' -f $EnvFile),
-    ('-TenantSlug "{0}"' -f $TenantSlug),
+    $(if ($AllTenants) { '-AllTenants' } else { '-TenantSlug "{0}"' -f $TenantSlug }),
     ('-EvidencePath "{0}"' -f $evidencePath),
     '-BackupAcknowledged'
 ) -join ' '
@@ -174,10 +194,11 @@ try {
     catch {
         throw "A evidencia da tarefa temporaria e invalida."
     }
-    Assert-SmartCrmFleetTaskEvidence `
+    $migratedTenants = Assert-SmartCrmFleetTaskEvidence `
         -Evidence $evidence `
         -ExpectedReleasePath $AppRoot `
-        -ExpectedTenant $TenantSlug
+        -ExpectedTenant $TenantSlug `
+        -ExpectAllTenants:$AllTenants
 }
 finally {
     $servicePassword = $null
@@ -196,4 +217,5 @@ finally {
     }
 }
 
-Write-Output "FLEET_TASK=PASS tenant=$TenantSlug evidence=$evidencePath"
+Write-Output ("FLEET_TASK=PASS tenants={0} evidence={1}" -f `
+    ($migratedTenants -join ","), $evidencePath)

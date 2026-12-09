@@ -26,6 +26,12 @@ from app.security.database_urls import (
 )
 from app.security.passwords import hash_password
 from app.security.secrets import DpapiFileSecretProvider, SecretError, SecretProvider
+from app.services.company_provisioning import (
+    PROVISIONER_SECRET_REF,
+    CompanyProvisioningError,
+    CompanyProvisioningService,
+    PostgresDatabaseProvisioner,
+)
 
 
 TENANT_HEAD = "a4c9d2e7f1b6"
@@ -138,6 +144,30 @@ class AdminService:
         except (SecretError, SQLAlchemyError, ValueError, TypeError) as error:
             raise AdminOperationError("tenant registration failed") from error
         return TenantAdminResult(tenant_id, "provisioning")
+
+    def store_provisioner_secret(
+        self,
+        database_secret: str,
+        *,
+        verifier: Callable[[str], None] | None = None,
+    ) -> None:
+        """Save the ``smartcrm_provisioner`` connection used by ``create-company``."""
+
+        try:
+            url = validate_tenant_database_url(
+                database_secret.strip(),
+                allow_insecure_loopback=self._allow_insecure_loopback,
+            )
+        except (TypeError, ValueError):
+            raise AdminOperationError("provisioner secret rejected") from None
+        try:
+            (verifier or (lambda value: PostgresDatabaseProvisioner(value).verify()))(url)
+        except CompanyProvisioningError as error:
+            raise AdminOperationError(f"provisioner check failed: {error.code}") from None
+        try:
+            self._secret_provider.put_database_secret(PROVISIONER_SECRET_REF, url)
+        except SecretError:
+            raise AdminOperationError("provisioner secret could not be stored") from None
 
     def _tenant(self, slug: str):  # noqa: ANN201
         normalized_slug = self._slug(slug)
@@ -462,6 +492,13 @@ def _parser() -> argparse.ArgumentParser:
     revoke = subcommands.add_parser("revoke-user-sessions")
     revoke.add_argument("slug")
     revoke.add_argument("--user-id", required=True)
+    subcommands.add_parser("set-provisioner-secret")
+    company = subcommands.add_parser("create-company")
+    company.add_argument("slug")
+    company.add_argument("--display-name", required=True)
+    company.add_argument("--admin-email", required=True)
+    company.add_argument("--admin-name", required=True)
+    company.add_argument("--locale", default="pt-BR", choices=("pt-BR", "pt-PT", "en", "es"))
     return parser
 
 
@@ -476,17 +513,99 @@ def _default_service() -> AdminService:
     )
 
 
+def _default_provisioning_service(admin: AdminService) -> CompanyProvisioningService:
+    """Compose provisioning like the web runtime: same router, SMTP and origin."""
+
+    from app.server import _default_mail_sender, _expected_origin, _tenant_router_settings
+    from app.services.account_access import AccountAccessService
+    from app.services.auth import SecurityAuditService
+    from app.tenant_database import ControlTenantProfileLoader, TenantDatabaseRouter
+
+    control = admin.control_database
+    secrets = admin._secret_provider
+    security_audit = SecurityAuditService(control)
+    router = TenantDatabaseRouter(
+        ControlTenantProfileLoader(control),
+        secrets,
+        security_event_recorder=security_audit.record,
+        settings=_tenant_router_settings(),
+    )
+    try:
+        provisioner_url = validate_tenant_database_url(
+            secrets.get_database_secret(PROVISIONER_SECRET_REF),
+            allow_insecure_loopback=admin._allow_insecure_loopback,
+        )
+        database_provisioner = PostgresDatabaseProvisioner(provisioner_url)
+    except (SecretError, TypeError, ValueError):
+        database_provisioner = None
+    return CompanyProvisioningService(
+        control,
+        secrets,
+        AccountAccessService(
+            control,
+            router,
+            _default_mail_sender(),
+            public_origin=_expected_origin(),
+            security_audit=security_audit,
+        ),
+        database_provisioner=database_provisioner,
+        tenant_host=os.getenv("SMART_CRM_DB_HOST") or "127.0.0.1",
+        tenant_port=int(os.getenv("SMART_CRM_DB_PORT") or "5432"),
+        allow_insecure_loopback=admin._allow_insecure_loopback,
+    )
+
+
+def _create_company(
+    args: argparse.Namespace,
+    provisioning: CompanyProvisioningService | object,
+    output: Callable[[str], None],
+) -> int:
+    try:
+        result = provisioning.create_company(
+            slug=args.slug,
+            display_name=args.display_name,
+            admin_email=args.admin_email,
+            admin_name=args.admin_name,
+            locale=args.locale,
+        )
+    except CompanyProvisioningError as error:
+        output(f"company={args.slug} status=failed code={error.code}")
+        return 1
+    line = (
+        f"company={result.slug} status=active database={result.database} "
+        f"welcome_email={result.delivery_status}"
+    )
+    if result.delivery_status != "sent":
+        output(f"{line} code={result.delivery_failure_code or 'unknown'}")
+        output("A empresa foi criada, mas o e-mail nao saiu. Rode o mesmo comando de novo.")
+        return 3
+    output(line)
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
     service: AdminService | object | None = None,
+    provisioning_service: CompanyProvisioningService | object | None = None,
     secret_reader: Callable[[str], str] = getpass.getpass,
     output: Callable[[str], None] = print,
 ) -> int:
     args = _parser().parse_args(argv)
     admin = service or _default_service()
+    if args.command == "create-company":
+        try:
+            provisioning = provisioning_service or _default_provisioning_service(admin)
+        except Exception:
+            output(f"company={args.slug} status=failed code=runtime_unavailable")
+            return 1
+        return _create_company(args, provisioning, output)
     try:
-        if args.command == "register-tenant":
+        if args.command == "set-provisioner-secret":
+            admin.store_provisioner_secret(secret_reader("Provisioner database secret: "))
+            output("provisioner secret: STORED")
+            return 0
+        elif args.command == "register-tenant":
             result = admin.register_tenant(
                 slug=args.slug,
                 display_name=args.display_name,

@@ -1,12 +1,14 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = "Single")]
 param(
     [Parameter(Mandatory = $true)]
     [string]$AppRoot,
     [Parameter(Mandatory = $true)]
     [string]$EnvFile,
-    [Parameter(Mandatory = $true)]
+    [Parameter(Mandatory = $true, ParameterSetName = "Single")]
     [ValidatePattern("^[a-z0-9][a-z0-9-]{0,62}$")]
     [string]$TenantSlug,
+    [Parameter(Mandatory = $true, ParameterSetName = "All")]
+    [switch]$AllTenants,
     [Parameter(Mandatory = $true)]
     [string]$EvidencePath,
     [switch]$BackupAcknowledged,
@@ -54,6 +56,8 @@ foreach ($requiredKey in $runtimeKeys) {
 $originalEnvironment = @{}
 $targetRevision = $null
 $tenantCode = "runner_failed"
+$tenantResults = @()
+$selectionLabel = if ($AllTenants) { "todas" } else { $TenantSlug }
 $exitCode = 22
 try {
     foreach ($key in $runtimeKeys) {
@@ -79,27 +83,50 @@ try {
         }
         else {
             $targetRevision = $headMatch.Groups[1].Value
-            $migrationArguments = @(
-                "-m", "app.fleet_cli", "migrate",
-                "--tenant", $TenantSlug,
-                "--backup-acknowledged", "--confirmed"
-            )
+            $selectionArguments = if ($AllTenants) {
+                @("--all-tenants")
+            }
+            else {
+                @("--tenant", $TenantSlug)
+            }
+            $migrationArguments = @("-m", "app.fleet_cli", "migrate") +
+                $selectionArguments +
+                @("--backup-acknowledged", "--confirmed")
             $migrationResult = & $NativeProcessInvoker $python $migrationArguments $AppRoot
             $exitCode = [int]$migrationResult.ExitCode
             $resultLines = @(
                 ([string]$migrationResult.StdOut -split "`r?`n") |
                     Where-Object { $_ -match "^[a-z0-9][a-z0-9-]{0,62} code=[a-z0-9_]+$" }
             )
-            $expectedPrefix = "$TenantSlug code="
-            $selectedResults = @($resultLines | Where-Object { $_.StartsWith($expectedPrefix) })
-            if ($selectedResults.Count -ne 1) {
+            $tenantResults = @(
+                $resultLines | ForEach-Object {
+                    $parts = $_ -split " code=", 2
+                    [ordered]@{
+                        slug = $parts[0]
+                        succeeded = $parts[1] -in @("migrated", "already_current")
+                        code = $parts[1]
+                    }
+                }
+            )
+            $slugs = @($tenantResults | ForEach-Object { $_.slug })
+            $uniqueSlugs = @($slugs | Select-Object -Unique)
+            if ($tenantResults.Count -eq 0 -or
+                $uniqueSlugs.Count -ne $slugs.Count -or
+                (-not $AllTenants -and
+                    ($tenantResults.Count -ne 1 -or $slugs[0] -cne $TenantSlug))) {
                 $tenantCode = "fleet_result_invalid"
+                $tenantResults = @()
                 if ($exitCode -eq 0) { $exitCode = 21 }
             }
             else {
-                $tenantCode = $selectedResults[0].Substring($expectedPrefix.Length)
-                if ($exitCode -eq 0 -and
-                    $tenantCode -notin @("migrated", "already_current")) {
+                $failedResults = @($tenantResults | Where-Object { -not $_.succeeded })
+                $tenantCode = if ($failedResults.Count -eq 0) {
+                    if ($AllTenants) { "all_current" } else { $tenantResults[0].code }
+                }
+                else {
+                    $failedResults[0].code
+                }
+                if ($exitCode -eq 0 -and $failedResults.Count -gt 0) {
                     $exitCode = 21
                 }
             }
@@ -125,18 +152,24 @@ finally {
     }
 }
 
-$succeeded = $exitCode -eq 0 -and $tenantCode -in @("migrated", "already_current")
+$succeeded = $exitCode -eq 0 -and
+    $tenantResults.Count -gt 0 -and
+    @($tenantResults | Where-Object { -not $_.succeeded }).Count -eq 0
+if ($tenantResults.Count -eq 0) {
+    $tenantResults = @(
+        [ordered]@{
+            slug = $selectionLabel
+            succeeded = $false
+            code = $tenantCode
+        }
+    )
+}
 $evidence = [ordered]@{
     schemaVersion = 1
     releasePath = $AppRoot
     targetRevision = $targetRevision
-    tenants = @(
-        [ordered]@{
-            slug = $TenantSlug
-            succeeded = $succeeded
-            code = $tenantCode
-        }
-    )
+    selection = $(if ($AllTenants) { "all" } else { "single" })
+    tenants = @($tenantResults)
     exitCode = $exitCode
 }
 
@@ -159,9 +192,16 @@ finally {
 }
 
 if (-not $succeeded) {
-    [Console]::Error.WriteLine(
-        "Migracao da frota falhou para $TenantSlug (codigo $tenantCode)."
-    )
+    foreach ($result in $tenantResults) {
+        if (-not $result.succeeded) {
+            [Console]::Error.WriteLine(
+                "Migracao da frota falhou para $($result.slug) (codigo $($result.code))."
+            )
+        }
+    }
+    if ($exitCode -eq 0) { $exitCode = 21 }
     exit $exitCode
 }
-Write-Output "FLEET_MIGRATION=PASS tenant=$TenantSlug code=$tenantCode"
+foreach ($result in $tenantResults) {
+    Write-Output "FLEET_MIGRATION=PASS tenant=$($result.slug) code=$($result.code)"
+}

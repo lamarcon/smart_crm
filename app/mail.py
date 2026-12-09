@@ -255,6 +255,51 @@ def render_invitation_email(
     return _message(company, recipient, link, locale, content)
 
 
+def render_welcome_email(
+    company: str,
+    recipient: str,
+    link: str,
+    locale: str = "pt-BR",
+    *,
+    recipient_name: str | None = None,
+) -> OutboundMessage:
+    """First e-mail of a new company: its administrator creates the password."""
+
+    company = _validated_text(company, field_name="company")
+    recipient = _validated_text(recipient, field_name="recipient")
+    link = _validated_text(link, field_name="action_link")
+    content = _EmailContent(
+        subject=translate("O Smart Control da {company} está pronto", locale, company=company),
+        header_caption=translate("sua empresa no Smart Control", locale),
+        greeting=_greeting(_single_line(recipient_name), locale),
+        intro=translate(
+            "O Smart Control da {company} está pronto e você é o administrador. Crie sua senha para entrar e convidar sua equipe.",
+            locale,
+            company=company,
+        ),
+        details=(
+            (translate("Empresa", locale), company),
+            (translate("Endereço", locale), _access_url(link)),
+            (translate("Perfil", locale), translate("Administrador", locale)),
+            (translate("Seu login", locale), recipient),
+        ),
+        note_title=None,
+        note=None,
+        action_label=translate("Criar minha senha", locale),
+        validity=translate(
+            "O link vale por 48 horas. Depois disso, peça um novo link ao suporte do Smart Control.",
+            locale,
+        ),
+        fallback=translate("Se o botão não funcionar, copie este endereço no navegador:", locale),
+        footer=translate(
+            "Enviado pelo Smart Control ao administrador da {company}. Se você não contratou o Smart Control, ignore este e-mail.",
+            locale,
+            company=company,
+        ),
+    )
+    return _message(company, recipient, link, locale, content)
+
+
 def render_password_reset_email(
     company: str,
     recipient: str,

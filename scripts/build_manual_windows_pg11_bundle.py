@@ -44,6 +44,10 @@ REQUIRED_DEPLOYMENT_FILES = (
     Path("migrations/versions/f5b2d8e4a6c3_multiple_deal_pipelines.py"),
     Path("migrations/versions/b8d2f4a6c9e1_pipeline_menu_tabs_and_scoped_fields.py"),
     Path("migrations/versions/c6e3a9f1d7b4_api_tokens.py"),
+    Path("migrations/versions/d8f2b6a4c1e7_ai_assistant.py"),
+    Path("app/services/company_provisioning.py"),
+    Path("deploy/manual-windows-pg11/create-company.ps1"),
+    Path("deploy/manual-windows-pg11/backup-databases.ps1"),
 )
 IGNORED_PARTS = {"__pycache__", ".pytest_cache"}
 SAFE_VERSION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")

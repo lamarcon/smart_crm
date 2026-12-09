@@ -283,8 +283,12 @@ class ActivityService:
         principal: PrincipalScope,
         deal_id: str,
         request: ObservationCreateRequest,
+        *,
+        origin: str | None = None,
     ) -> ActivityEventResponse:
-        return self._add_observation(session, principal, "deal", deal_id, request)
+        return self._add_observation(
+            session, principal, "deal", deal_id, request, origin=origin
+        )
 
     def add_company_observation(
         self,
@@ -292,8 +296,12 @@ class ActivityService:
         principal: PrincipalScope,
         company_id: str,
         request: ObservationCreateRequest,
+        *,
+        origin: str | None = None,
     ) -> ActivityEventResponse:
-        return self._add_observation(session, principal, "company", company_id, request)
+        return self._add_observation(
+            session, principal, "company", company_id, request, origin=origin
+        )
 
     def _add_observation(
         self,
@@ -302,6 +310,8 @@ class ActivityService:
         subject_kind: SubjectKind,
         subject_id: str,
         request: ObservationCreateRequest,
+        *,
+        origin: str | None = None,
     ) -> ActivityEventResponse:
         self._require_subject(session, principal, subject_kind, subject_id, mutate=True)
         text_value = request.text.strip() if isinstance(request.text, str) else ""
@@ -328,7 +338,11 @@ class ActivityService:
                 actor_user_id=actor.id,
                 actor_name=actor.name,
                 summary="Observação adicionada",
-                details={"text": text_value},
+                details=(
+                    {"text": text_value, "origin": origin}
+                    if origin
+                    else {"text": text_value}
+                ),
                 dedupe_key=f"observation:{request.idempotency_key}",
                 occurred_at=self._clock(),
             )

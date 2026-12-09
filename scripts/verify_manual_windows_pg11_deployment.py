@@ -52,7 +52,9 @@ def verify_source(root: Path) -> set[str]:
         and all(token in initialize for token in (
         "Get-SmartCrmControlAlembicUpgradeArguments",
         "invoke-fleet-migration-task.ps1",
-        "-TenantSlug $TenantSlug",
+        "@{ AllTenants = $true }",
+        "@{ TenantSlug = $TenantSlug }",
+        "@fleetSelection",
         "-BackupAcknowledged",
     ))
         and "Get-SmartCrmTenantAlembicUpgradeArguments" not in initialize

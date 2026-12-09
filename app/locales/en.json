@@ -168,5 +168,11 @@
   "Funil não encontrado.": "Pipeline not found.",
   "Funil": "Pipeline",
   "O funil principal fica sempre em Negócios.": "The main pipeline always stays under Deals.",
-  "Escolha um dos ícones disponíveis.": "Choose one of the available icons."
+  "Escolha um dos ícones disponíveis.": "Choose one of the available icons.",
+  "O Smart Control da {company} está pronto": "{company}'s Smart Control is ready",
+  "sua empresa no Smart Control": "your company on Smart Control",
+  "O Smart Control da {company} está pronto e você é o administrador. Crie sua senha para entrar e convidar sua equipe.": "{company}'s Smart Control is ready and you are its administrator. Create your password to sign in and invite your team.",
+  "Criar minha senha": "Create my password",
+  "O link vale por 48 horas. Depois disso, peça um novo link ao suporte do Smart Control.": "The link is valid for 48 hours. After that, ask Smart Control support for a new link.",
+  "Enviado pelo Smart Control ao administrador da {company}. Se você não contratou o Smart Control, ignore este e-mail.": "Sent by Smart Control to the administrator of {company}. If you did not sign up for Smart Control, ignore this e-mail."
 }

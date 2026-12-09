@@ -154,3 +154,67 @@ def test_unexpected_cli_failure_is_stable_and_redacted(capsys) -> None:  # noqa:
     assert output.out == ""
     assert output.err == "fleet operation failed\n"
     assert "plain-secret" not in output.err
+
+
+class AllTenantsFleetService(FakeFleetService):
+    def __init__(self, slugs: list[str]) -> None:
+        super().__init__()
+        self.slugs = slugs
+
+    def migratable_slugs(self) -> list[str]:
+        return list(self.slugs)
+
+
+def test_migrate_all_tenants_selects_every_registered_company(capsys) -> None:  # noqa: ANN001
+    service = AllTenantsFleetService(["acme", "brbots"])
+    service.migration_results = [
+        FleetMigrationResult(TENANT_ID, "acme", True, "migrated"),
+        FleetMigrationResult(TENANT_ID, "brbots", True, "already_current"),
+    ]
+
+    exit_code = main(
+        ["migrate", "--all-tenants", "--backup-acknowledged", "--confirmed"],
+        service_factory=lambda: service,
+    )
+
+    assert exit_code == 0
+    assert service.migrate_calls[0]["selectors"] == ["acme", "brbots"]
+    assert capsys.readouterr().out.splitlines() == [
+        "acme code=migrated",
+        "brbots code=already_current",
+    ]
+
+
+def test_preflight_all_tenants_uses_the_same_selection() -> None:
+    service = AllTenantsFleetService(["acme", "brbots"])
+
+    assert main(["preflight", "--all-tenants"], service_factory=lambda: service) == 0
+    assert service.preflight_calls == [["acme", "brbots"]]
+
+
+def test_all_tenants_cannot_be_mixed_with_explicit_selection() -> None:
+    factory_calls: list[bool] = []
+
+    exit_code = main(
+        [
+            "migrate", "--all-tenants", "--tenant", "brbots",
+            "--backup-acknowledged", "--confirmed",
+        ],
+        service_factory=lambda: factory_calls.append(True),
+    )
+
+    assert exit_code == 2
+    assert factory_calls == []
+
+
+def test_all_tenants_with_no_company_fails_instead_of_passing_empty(capsys) -> None:  # noqa: ANN001
+    service = AllTenantsFleetService([])
+
+    exit_code = main(
+        ["migrate", "--all-tenants", "--backup-acknowledged", "--confirmed"],
+        service_factory=lambda: service,
+    )
+
+    assert exit_code == 2
+    assert service.migrate_calls == []
+    assert "no company" in capsys.readouterr().err
