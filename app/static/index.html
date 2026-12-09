@@ -540,6 +540,33 @@
       .notice .button { grid-column: 2; justify-self: start; }
       .top-actions .icon-button { display: none; }
     }
+
+    .assistant-toggle { gap: 6px; }
+    .assistant-panel { position: fixed; z-index: 70; inset: 0 0 0 auto; width: min(440px, 100vw); display: flex; flex-direction: column; background: white; border-left: 1px solid var(--slate-200); box-shadow: -24px 0 60px rgba(16,24,40,.16); }
+    .assistant-panel[hidden] { display: none; }
+    .assistant-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--slate-200); }
+    .assistant-head h2 { flex: 1; margin: 0; font-size: 16px; }
+    .assistant-conversations { max-height: 40%; overflow: auto; border-bottom: 1px solid var(--slate-200); padding: 8px; display: grid; gap: 4px; }
+    .assistant-conversations[hidden] { display: none; }
+    .assistant-conversations button { text-align: left; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--slate-50); color: var(--navy-800); }
+    .assistant-conversations button[aria-current="true"] { background: var(--blue-100); }
+    .assistant-log { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+    .assistant-empty { color: var(--slate-500); font-size: 14px; }
+    .assistant-bubble { max-width: 92%; padding: 10px 12px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.45; }
+    .assistant-bubble[data-role="user"] { align-self: flex-end; background: var(--navy-800); color: white; }
+    .assistant-bubble[data-role="assistant"] { align-self: flex-start; background: var(--slate-100); color: var(--navy-900); }
+    .assistant-bubble[data-role="error"] { align-self: stretch; background: var(--amber-100); color: var(--navy-900); }
+    .assistant-bubble button.assistant-ref { border: 0; padding: 0; background: none; color: var(--blue-500); text-decoration: underline; font: inherit; cursor: pointer; }
+    .assistant-card { align-self: stretch; border: 1px solid var(--slate-300); border-radius: 12px; padding: 12px; display: grid; gap: 8px; font-size: 14px; }
+    .assistant-card h3 { margin: 0; font-size: 14px; }
+    .assistant-card ul { margin: 0; padding-left: 18px; }
+    .assistant-card .assistant-card-actions { display: flex; gap: 8px; }
+    .assistant-card[data-status="confirmed"] { border-color: var(--green-600); }
+    .assistant-card[data-status="failed"], .assistant-card[data-status="expired"], .assistant-card[data-status="cancelled"] { opacity: .75; }
+    .assistant-status { min-height: 18px; padding: 0 16px; color: var(--slate-500); font-size: 13px; }
+    .assistant-form { display: flex; gap: 8px; padding: 12px 16px 16px; border-top: 1px solid var(--slate-200); }
+    .assistant-form textarea { flex: 1; min-height: 44px; max-height: 160px; resize: vertical; padding: 10px; border: 1px solid var(--slate-300); border-radius: 10px; font: inherit; }
+    .assistant-note { margin: 0; padding: 0 16px 10px; color: var(--slate-500); font-size: 12px; }
   </style>
 </head>
 <body>
@@ -647,6 +674,7 @@
             <div class="session-profile"><strong id="sessionUserName"></strong><small id="sessionUserRole"></small></div>
           </div>
           <select class="locale-select" data-locale-select aria-label="Idioma" translate="no"><option value="pt-BR">Português (Brasil)</option><option value="pt-PT">Português (Portugal)</option><option value="en">English</option><option value="es">Español</option></select>
+          <button class="button small assistant-toggle" type="button" id="assistantToggle" aria-expanded="false" aria-controls="assistantPanel" hidden>✦ Assistente</button>
           <button class="icon-button" data-view="notifications" aria-label="Notificações">♢<span class="badge-count" id="topNoticeCount">0</span></button>
           <button class="button small" type="button" id="logoutButton">Sair</button>
         </div>
@@ -905,6 +933,23 @@
       </div>
     </form>
   </dialog>
+
+  <aside class="assistant-panel" id="assistantPanel" aria-label="Assistente" hidden>
+    <div class="assistant-head">
+      <h2>✦ Assistente</h2>
+      <button type="button" class="button small" data-action="assistant-history" aria-expanded="false">Conversas</button>
+      <button type="button" class="button small" data-action="assistant-new">Nova conversa</button>
+      <button type="button" class="close-button" data-action="assistant-close" aria-label="Fechar o Assistente">×</button>
+    </div>
+    <div class="assistant-conversations" id="assistantConversations" hidden></div>
+    <div class="assistant-log" id="assistantLog" aria-live="polite"></div>
+    <div class="assistant-status" id="assistantStatus"></div>
+    <form class="assistant-form" id="assistantForm">
+      <textarea id="assistantInput" maxlength="8000" rows="2" placeholder="Pergunte ou peça uma alteração" aria-label="Mensagem para o Assistente"></textarea>
+      <button type="submit" class="button primary" id="assistantSend">Enviar</button>
+    </form>
+    <p class="assistant-note">Alterações só são gravadas depois que você clica em Confirmar.</p>
+  </aside>
 
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
 
@@ -1651,6 +1696,7 @@
       await loadDealPipeline();
       await initializeWorkspace();
       showAuthView('app', expectedSlug);
+      void loadAssistantStatus();
     }
 
     async function fetchDealPipelines() {
@@ -1935,6 +1981,7 @@
     }
     function clearSessionUi() {
       sessionIdentity = null;
+      if (typeof resetAssistant === 'function') resetAssistant();
       document.getElementById('sessionUserName').textContent = '';
       document.getElementById('sessionUserRole').textContent = '';
       state = normalizeState({ currentUserId: null, users: [], leads: [], contacts: [], companies: [], deals: [], notifications: [] });
@@ -4299,6 +4346,13 @@
       return '';
     }
 
+    function activityOrigin(event) {
+      const origin = event.details?.origin;
+      if (origin === 'assistant') return ` · ${escapeHTML(t('via Assistente'))}`;
+      if (origin === 'mcp') return ` · ${escapeHTML(t('via IA externa (MCP)'))}`;
+      return '';
+    }
+
     function activityIcon(category) {
       return ({ movement: '↔', automation: '⚙', change: '↻', observation: '✎' })[category] || '•';
     }
@@ -4308,7 +4362,7 @@
         <article class="deal-activity-event" data-activity-event="${escapeHTML(event.id)}" data-category="${escapeHTML(event.category)}">
           <span class="activity-icon" aria-hidden="true">${activityIcon(event.category)}</span>
           <div><header><h5>${escapeHTML(event.summary)}</h5><time datetime="${escapeHTML(event.occurredAt)}">${escapeHTML(activityTime(event.occurredAt))}</time></header>
-          <p>${escapeHTML(activityDetails(event))}</p><div class="deal-activity-meta">${escapeHTML(event.actor?.name || 'Sistema')}</div></div>
+          <p>${escapeHTML(activityDetails(event))}</p><div class="deal-activity-meta">${escapeHTML(event.actor?.name || 'Sistema')}${activityOrigin(event)}</div></div>
         </article>`).join('');
     }
 
@@ -5865,6 +5919,287 @@
     document.addEventListener('change', event => {
       if (event.target.matches?.('[data-product-inactive]')) { showInactiveProducts = event.target.checked; rerenderProducts(); }
     });
+
+    // Assistente (IA) ------------------------------------------------------------------
+    const assistantState = { enabled: false, open: false, conversationId: null, items: [], busy: false, conversations: [] };
+    const assistantErrorMessages = {
+      ai_busy: 'O Assistente está muito ocupado agora. Tente de novo em instantes.',
+      ai_not_configured: 'O Assistente não está configurado corretamente. Avise o administrador.',
+      ai_unreachable: 'Não foi possível falar com o serviço de IA. Tente de novo em instantes.',
+      ai_no_credit: 'O Assistente está sem créditos. Avise o administrador.',
+      ai_refused: 'O Assistente não pode ajudar com esse pedido.',
+      ai_disabled: 'O Assistente não está disponível nesta instalação.',
+      conversation_too_long: 'Esta conversa ficou longa demais. Comece uma nova conversa.',
+      too_many_steps: 'O pedido precisou de passos demais. Tente dividir em partes menores.',
+      rate_limited: 'Muitas mensagens seguidas. Aguarde um minuto.',
+      action_closed: 'Esta alteração já foi resolvida ou expirou.',
+      tenant_unavailable: 'Banco da empresa temporariamente indisponível.'
+    };
+    const assistantToolLabels = {
+      meu_perfil: 'Conferindo o seu perfil…',
+      listar_funis: 'Lendo os funis…',
+      buscar_registros: 'Buscando registros…',
+      ver_registro: 'Abrindo o registro…',
+      resumo_negocios: 'Somando os Negócios…',
+      criar_registro: 'Preparando a criação…',
+      alterar_registro: 'Preparando a alteração…',
+      adicionar_observacao: 'Preparando a observação…',
+      converter_lead: 'Preparando a conversão…'
+    };
+    const assistantFieldLabels = {
+      name: 'Nome', title: 'Nome', company: 'Empresa', email: 'E-mail', phone: 'Telefone', role: 'Cargo', city: 'Cidade',
+      segment: 'Segmento', source: 'Origem', stage: 'Etapa', etapa: 'Etapa', funil: 'Funil', amount: 'Valor total',
+      responsibleId: 'Responsável', ownerId: 'Responsável', price: 'Preço', sku: 'SKU', category: 'Categoria',
+      description: 'Descrição', currency: 'Moeda', contact: 'Contato'
+    };
+    const assistantStatusLabels = { confirmed: 'Gravada', cancelled: 'Cancelada', expired: 'Expirada', failed: 'Não gravada' };
+    const assistantModules = { L: 'leads', C: 'contacts', E: 'companies', N: 'deals', P: 'products' };
+
+    async function loadAssistantStatus() {
+      try {
+        const payload = await responseJson(await apiFetch('/api/assistant/status', { headers: { Accept: 'application/json' } }));
+        assistantState.enabled = payload.enabled === true;
+      } catch (_) {
+        assistantState.enabled = false;
+      }
+      document.getElementById('assistantToggle').hidden = !assistantState.enabled;
+      if (!assistantState.enabled) toggleAssistant(false);
+    }
+    function resetAssistant() {
+      Object.assign(assistantState, { enabled: false, open: false, conversationId: null, items: [], busy: false, conversations: [] });
+      document.getElementById('assistantToggle').hidden = true;
+      document.getElementById('assistantPanel').hidden = true;
+      document.getElementById('assistantConversations').hidden = true;
+      renderAssistant();
+    }
+    function toggleAssistant(open = !assistantState.open) {
+      assistantState.open = open && assistantState.enabled;
+      document.getElementById('assistantPanel').hidden = !assistantState.open;
+      document.getElementById('assistantToggle').setAttribute('aria-expanded', String(assistantState.open));
+      if (assistantState.open) {
+        renderAssistant();
+        document.getElementById('assistantInput').focus();
+      }
+    }
+    function assistantValue(key, value) {
+      if (value === null || value === undefined || value === '') return '—';
+      if ((key === 'responsibleId' || key === 'ownerId') && typeof value === 'string') {
+        return state.users.find(user => user.id === value)?.name || value;
+      }
+      if (typeof value === 'object') return JSON.stringify(value);
+      return String(value);
+    }
+    // Text with record ids (N-12, L-3...) as buttons that open the record.
+    function assistantTextHtml(text) {
+      return escapeHTML(text).replace(/\b([LCENP])-(\d{1,9})\b/g, (whole, prefix) =>
+        `<button type="button" class="assistant-ref" data-action="assistant-open" data-module="${assistantModules[prefix]}" data-record="${whole}">${whole}</button>`);
+    }
+    function assistantCardHtml(card) {
+      const preview = card.preview || {};
+      const record = String(preview.registro || '');
+      let title = t('Alteração proposta');
+      let body = '';
+      if (preview.acao === 'criar') {
+        title = t(`Criar ${record}`);
+        body = `<ul>${Object.entries(preview.campos || {}).filter(([key]) => key !== 'id').map(([key, value]) => `<li><b>${escapeHTML(t(assistantFieldLabels[key] || key))}:</b> ${escapeHTML(assistantValue(key, value))}</li>`).join('')}</ul>`;
+      } else if (preview.acao === 'alterar') {
+        title = t(`Alterar ${record}`);
+        body = `<ul>${(preview.mudancas || []).map(change => `<li><b>${escapeHTML(t(assistantFieldLabels[change.campo] || change.campo))}:</b> ${escapeHTML(assistantValue(change.campo, change.antes))} → ${escapeHTML(assistantValue(change.campo, change.depois))}</li>`).join('')}</ul>`;
+      } else if (preview.acao === 'observacao') {
+        title = t(`Observação em ${record}`);
+        body = `<p>${escapeHTML(preview.texto || '')}</p>`;
+      } else if (preview.acao === 'converter') {
+        title = t(`Converter ${record} em Negócio`);
+        const created = (preview.criados || []).map(item => escapeHTML(String(item))).join(', ');
+        body = `<ul><li><b>${escapeHTML(t('Negócio'))}:</b> ${escapeHTML(String(preview.negocio || ''))}</li><li><b>${escapeHTML(t('Funil'))}:</b> ${escapeHTML(String(preview.funil || ''))} · ${escapeHTML(String(preview.etapa || ''))}</li>${created ? `<li><b>${escapeHTML(t('Também cadastra'))}:</b> ${created}</li>` : ''}</ul>`;
+      }
+      const footer = card.status === 'pending'
+        ? `<div class="assistant-card-actions"><button type="button" class="button primary small" data-action="assistant-confirm" data-assistant-action="${escapeHTML(card.id)}">Confirmar</button><button type="button" class="button small" data-action="assistant-cancel" data-assistant-action="${escapeHTML(card.id)}">Cancelar</button></div>`
+        : `<p class="hint"><b>${escapeHTML(t(assistantStatusLabels[card.status] || card.status))}</b>${card.outcome && card.status === 'failed' ? ` — ${escapeHTML(card.outcome)}` : ''}</p>`;
+      return `<article class="assistant-card" data-status="${escapeHTML(card.status)}" data-assistant-card="${escapeHTML(card.id)}"><h3>${escapeHTML(title)}</h3>${body}${footer}</article>`;
+    }
+    function renderAssistant() {
+      const log = document.getElementById('assistantLog');
+      if (!log) return;
+      if (!assistantState.items.length) {
+        log.innerHTML = `<p class="assistant-empty">${escapeHTML(t('Pergunte sobre o uso do Smart Control ou sobre os seus dados. Ex.: “Quantos Negócios eu tenho em Proposta?”'))}</p>`;
+      } else {
+        log.innerHTML = assistantState.items.map(item => {
+          if (item.kind === 'action') return assistantCardHtml(item);
+          if (item.kind === 'error') return `<div class="assistant-bubble" data-role="error">${escapeHTML(item.text)}</div>`;
+          return `<div class="assistant-bubble" data-role="${item.role === 'user' ? 'user' : 'assistant'}">${assistantTextHtml(item.text)}</div>`;
+        }).join('');
+        log.scrollTop = log.scrollHeight;
+      }
+      document.getElementById('assistantSend').disabled = assistantState.busy;
+      const list = document.getElementById('assistantConversations');
+      list.innerHTML = assistantState.conversations.length
+        ? assistantState.conversations.map(item => `<button type="button" data-action="assistant-conversation" data-conversation="${escapeHTML(item.id)}" aria-current="${item.id === assistantState.conversationId}">${escapeHTML(item.title)}</button>`).join('')
+        : `<p class="assistant-empty">${escapeHTML(t('Nenhuma conversa ainda.'))}</p>`;
+    }
+    function assistantSetStatus(text) {
+      document.getElementById('assistantStatus').textContent = text || '';
+    }
+    function assistantErrorText(code, message) {
+      return t(assistantErrorMessages[code] || message || 'O Assistente não conseguiu responder agora. Tente de novo.');
+    }
+    // Reads the Server-Sent Events of one Assistant answer.
+    async function assistantStream(url, body) {
+      assistantState.busy = true;
+      assistantSetStatus(t('Pensando…'));
+      renderAssistant();
+      let bubble = null;
+      try {
+        const response = await apiFetch(url, {
+          method: 'POST',
+          headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
+          body: body === undefined ? undefined : JSON.stringify(body)
+        });
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          assistantState.items.push({ kind: 'error', text: assistantErrorText(payload.error?.code, payload.error?.message) });
+          return;
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let boundary;
+          while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+            const chunk = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            const line = chunk.split('\n').find(item => item.startsWith('data: '));
+            if (!line) continue;
+            let event;
+            try { event = JSON.parse(line.slice(6)); } catch (_) { continue; }
+            if (event.type === 'text') {
+              if (!bubble) { bubble = { kind: 'message', role: 'assistant', text: '' }; assistantState.items.push(bubble); }
+              bubble.text += event.text;
+              assistantSetStatus('');
+            } else if (event.type === 'tool') {
+              bubble = null;
+              assistantSetStatus(t(assistantToolLabels[event.name] || 'Consultando o CRM…'));
+            } else if (event.type === 'action') {
+              bubble = null;
+              const existing = assistantState.items.find(item => item.kind === 'action' && item.id === event.id);
+              if (existing) Object.assign(existing, event, { kind: 'action' });
+              else assistantState.items.push({ ...event, kind: 'action' });
+            } else if (event.type === 'changed') {
+              void loadCanonicalWorkspace().catch(() => {});
+            } else if (event.type === 'error') {
+              assistantState.items.push({ kind: 'error', text: assistantErrorText(event.code, event.message) });
+            }
+            renderAssistant();
+          }
+        }
+      } catch (_) {
+        assistantState.items.push({ kind: 'error', text: assistantErrorText('ai_unreachable') });
+      } finally {
+        assistantState.busy = false;
+        assistantSetStatus('');
+        renderAssistant();
+      }
+    }
+    async function ensureAssistantConversation() {
+      if (assistantState.conversationId) return assistantState.conversationId;
+      const created = await responseJson(await apiFetch('/api/assistant/conversations', {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: '{}'
+      }));
+      assistantState.conversationId = created.id;
+      return created.id;
+    }
+    async function sendAssistantMessage(text) {
+      if (assistantState.busy || !text.trim()) return;
+      let conversationId;
+      try {
+        conversationId = await ensureAssistantConversation();
+      } catch (error) {
+        assistantState.items.push({ kind: 'error', text: assistantErrorText(error.payload?.error?.code, error.message) });
+        renderAssistant();
+        return;
+      }
+      // A proposal left unanswered is dropped by the server when a new message arrives.
+      assistantState.items.forEach(item => { if (item.kind === 'action' && item.status === 'pending') item.status = 'cancelled'; });
+      assistantState.items.push({ kind: 'message', role: 'user', text: text.trim() });
+      await assistantStream(`/api/assistant/conversations/${encodeURIComponent(conversationId)}/messages`, { text: text.trim() });
+      void loadAssistantConversations();
+    }
+    async function resolveAssistantAction(id, confirm) {
+      if (assistantState.busy) return;
+      await assistantStream(`/api/assistant/actions/${encodeURIComponent(id)}/${confirm ? 'confirm' : 'cancel'}`);
+    }
+    async function loadAssistantConversations() {
+      try {
+        const payload = await responseJson(await apiFetch('/api/assistant/conversations', { headers: { Accept: 'application/json' } }));
+        assistantState.conversations = payload.conversations || [];
+      } catch (_) {
+        assistantState.conversations = [];
+      }
+      renderAssistant();
+    }
+    async function openAssistantConversation(id) {
+      try {
+        const payload = await responseJson(await apiFetch(`/api/assistant/conversations/${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } }));
+        assistantState.conversationId = payload.id;
+        assistantState.items = payload.items.map(item => item.kind === 'action' ? { ...item } : { kind: 'message', role: item.role, text: item.text });
+      } catch (error) {
+        assistantState.items = [{ kind: 'error', text: assistantErrorText(error.payload?.error?.code, error.message) }];
+      }
+      document.getElementById('assistantConversations').hidden = true;
+      document.querySelector('[data-action="assistant-history"]').setAttribute('aria-expanded', 'false');
+      renderAssistant();
+    }
+    function newAssistantConversation() {
+      if (assistantState.busy) return;
+      assistantState.conversationId = null;
+      assistantState.items = [];
+      document.getElementById('assistantConversations').hidden = true;
+      renderAssistant();
+      document.getElementById('assistantInput').focus();
+    }
+    document.getElementById('assistantForm').addEventListener('submit', event => {
+      event.preventDefault();
+      const input = document.getElementById('assistantInput');
+      const text = input.value;
+      if (!text.trim() || assistantState.busy) return;
+      input.value = '';
+      void sendAssistantMessage(text);
+    });
+    document.getElementById('assistantInput').addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        document.getElementById('assistantForm').requestSubmit();
+      }
+    });
+    document.getElementById('assistantPanel').addEventListener('click', event => {
+      const button = event.target.closest('button[data-action]');
+      if (!button) return;
+      const action = button.dataset.action;
+      if (action === 'assistant-close') toggleAssistant(false);
+      else if (action === 'assistant-new') newAssistantConversation();
+      else if (action === 'assistant-history') {
+        const list = document.getElementById('assistantConversations');
+        list.hidden = !list.hidden;
+        button.setAttribute('aria-expanded', String(!list.hidden));
+        if (!list.hidden) void loadAssistantConversations();
+      } else if (action === 'assistant-conversation') void openAssistantConversation(button.dataset.conversation);
+      else if (action === 'assistant-confirm') void resolveAssistantAction(button.dataset.assistantAction, true);
+      else if (action === 'assistant-cancel') void resolveAssistantAction(button.dataset.assistantAction, false);
+      else if (action === 'assistant-open') {
+        const module = button.dataset.module;
+        const record = button.dataset.record;
+        if (module === 'products') { showView('products'); return; }
+        if (state[collectionFor(module)]?.some(item => item.id === record)) openEntityDrawer(module, record);
+        else toast(t('Registro não encontrado na sua visão atual.'));
+      }
+    });
+    document.getElementById('assistantToggle').addEventListener('click', () => toggleAssistant());
+
     document.addEventListener('click', event => {
       const button = event.target.closest('button');
       if (!button) return;

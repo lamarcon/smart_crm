@@ -24,6 +24,9 @@
     ProxyPreserveHost On
     RequestHeader set X-Forwarded-Proto "https"
     RequestHeader set X-Forwarded-Host "sc2030.brbots.com"
+    # O Assistente responde em streaming e pode ficar ate alguns minutos pensando.
+    ProxyPass "/api/assistant/" "http://127.0.0.1:8080/api/assistant/" connectiontimeout=5 timeout=300 flushpackets=on
+    ProxyPassReverse "/api/assistant/" "http://127.0.0.1:8080/api/assistant/"
     ProxyPass "/" "http://127.0.0.1:8080/" connectiontimeout=5 timeout=60
     ProxyPassReverse "/" "http://127.0.0.1:8080/"
     LimitRequestBody 26214400

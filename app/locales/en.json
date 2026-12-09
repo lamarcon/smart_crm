@@ -174,5 +174,11 @@
   "O Smart Control da {company} está pronto e você é o administrador. Crie sua senha para entrar e convidar sua equipe.": "{company}'s Smart Control is ready and you are its administrator. Create your password to sign in and invite your team.",
   "Criar minha senha": "Create my password",
   "O link vale por 48 horas. Depois disso, peça um novo link ao suporte do Smart Control.": "The link is valid for 48 hours. After that, ask Smart Control support for a new link.",
-  "Enviado pelo Smart Control ao administrador da {company}. Se você não contratou o Smart Control, ignore este e-mail.": "Sent by Smart Control to the administrator of {company}. If you did not sign up for Smart Control, ignore this e-mail."
+  "Enviado pelo Smart Control ao administrador da {company}. Se você não contratou o Smart Control, ignore este e-mail.": "Sent by Smart Control to the administrator of {company}. If you did not sign up for Smart Control, ignore this e-mail.",
+  "Conversa não encontrada.": "Conversation not found.",
+  "Ação não encontrada.": "Action not found.",
+  "Esta alteração já foi resolvida ou expirou.": "This change was already resolved or has expired.",
+  "Muitas mensagens seguidas. Aguarde um minuto.": "Too many messages in a row. Wait a minute.",
+  "O Assistente não está disponível nesta instalação.": "The Assistant is not available in this installation.",
+  "Escreva uma mensagem de até 8000 caracteres.": "Write a message of up to 8000 characters."
 }

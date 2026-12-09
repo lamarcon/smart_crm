@@ -32,9 +32,10 @@ Quando a tarefa `SmartCRM` ja roda uma release multiempresa como `SmartCRMServic
 3. secao 3.1 apenas para obter `$pgHbaPath` (as regras ja existem);
 4. secao 4 (instalar sem publicar);
 5. secao 5.1, se o `server.env` ainda nao tem SMTP;
-6. secao 5.3 (backup de todos os bancos com o script da release nova);
-7. secao 6 (migrar e trocar a tarefa, com `-AllTenants`);
-8. secao 8 (UAT), incluindo um convite e uma recuperacao de senha de teste.
+6. secao 5.4, se for ligar o Assistente de IA (opcional);
+7. secao 5.3 (backup de todos os bancos com o script da release nova);
+8. secao 6 (migrar e trocar a tarefa, com `-AllTenants`);
+9. secao 8 (UAT), incluindo um convite e uma recuperacao de senha de teste.
 
 As secoes 2, 5 e 7 ja foram feitas no primeiro corte e nao se repetem. Para conferir o estado antes de comecar, sem alterar nada:
 
@@ -427,6 +428,46 @@ Com a release nova ja copiada (secao 3), numa janela PowerShell de administrador
 ```
 
 O script pede a senha do usuario `postgres` (digite voce mesmo; ela nao e gravada) e faz `pg_dump -Fc` de `smartcrm`, `smartcrm_control` e de cada `sc_<slug>` que existir, em `C:\ProgramData\SmartCRM\backups\pre-deploy-<data>`. Cada arquivo e conferido com `pg_restore --list` e o `manifest.json` guarda tamanho e SHA-256. O resultado obrigatorio e `BACKUP=PASS databases=<N> path=...`, com `N` igual a 2 mais o numero de empresas criadas pela secao 10. Sem `BACKUP=PASS`, pare: o `-BackupAcknowledged` da secao 6 so vale com esse backup.
+
+## 5.4. Assistente de IA (opcional)
+
+O Assistente (botao **✦ Assistente** no topo do CRM) usa o Claude pela API da Anthropic. Sem a chave, o CRM funciona normalmente e o botao nao aparece. O endpoint MCP (`/mcp/<empresa>`, para IAs externas com token pessoal) nao depende da chave.
+
+Antes de ligar, saiba:
+
+- **Custo:** cobrado por uso na conta da BRBots na Anthropic. O modelo padrao (`claude-opus-5-5`) custa US$ 4 por milhao de tokens de entrada e US$ 20 por milhao de saida; o guia do CRM vai em cache, que custa bem menos. Configure um limite de gasto na Console da Anthropic.
+- **Privacidade (LGPD):** o que o usuario pergunta e os registros que o Assistente consulta para responder sao enviados a Anthropic para processamento. Avise os clientes e confira o contrato/termos de uso de dados da conta.
+- O Assistente so ve o que o perfil do usuario permite, nao exclui registros e so grava alteracoes depois que o usuario clica em **Confirmar**.
+
+1. Na Console da Anthropic (conta da BRBots), crie uma chave de API para o servidor. Ela aparece uma vez; nao cole em chat, ticket ou e-mail.
+2. Abra uma janela como `SmartCRMService` (a mesma do SMTP, com `runas`) e grave a chave. A chave e digitada sem aparecer na tela e fica protegida por DPAPI:
+
+```powershell
+& "$releaseRoot\deploy\manual-windows-pg11\set-anthropic-key.ps1"
+```
+
+O resultado obrigatorio e `anthropic api key secret: STORED`.
+
+3. Numa janela de administrador, acrescente a linha ao `server.env` (no corte, junto com a troca da secao 6, ou agora se a release atual ja for a 0.9.0 ou mais nova):
+
+```powershell
+Add-Content -LiteralPath C:\ProgramData\SmartCRM\server.env -Value "SMART_CRM_ANTHROPIC_API_KEY_SECRET_FILE=C:\ProgramData\SmartCRM\service-secrets\anthropic-api-key.bin"
+```
+
+Opcionais: `SMART_CRM_AI_MODEL=claude-sonnet-5-5` para um modelo mais barato, e `SMART_CRM_AI_HTTPS_PROXY=http://proxy:porta` se o servidor so sai para a internet por proxy.
+
+4. Na janela de `SmartCRMService`, teste a conexao (nao gasta tokens):
+
+```powershell
+& "$releaseRoot\deploy\manual-windows-pg11\start-smart-crm.ps1" -AppRoot $releaseRoot -EnvFile C:\ProgramData\SmartCRM\server.env -AiCheck
+```
+
+O resultado obrigatorio e `ai check: PASS model=...`. Falhas mostram so um codigo: `ai_key_rejected` (chave errada ou revogada), `ai_unreachable` (firewall/proxy: libere `api.anthropic.com:443`), `ai_model_unavailable`, `ai_not_configured`.
+
+5. No Apache, acrescente antes da linha `ProxyPass "/"` (veja `httpd-sc2030.conf.example`) o bloco de `/api/assistant/` com `timeout=300`, para as respostas longas nao serem cortadas em 60 segundos, e reinicie o Apache na janela autorizada.
+6. Reinicie a tarefa `SmartCRM` para o processo ler a chave. No UAT, pergunte ao Assistente "quantos negocios tenho em cada etapa?" e peca uma alteracao de teste, confirmando e conferindo "via Assistente" na linha do tempo.
+
+**Desligar:** remova a linha `SMART_CRM_ANTHROPIC_API_KEY_SECRET_FILE` do `server.env` e reinicie a tarefa. **Trocar a chave:** revogue a antiga na Console, rode `set-anthropic-key.ps1` de novo e reinicie a tarefa. **Rollback para release anterior a 0.9.0:** remova as linhas `SMART_CRM_AI_*`/`SMART_CRM_ANTHROPIC_*` antes, porque releases antigas recusam chaves desconhecidas.
 
 ## 6. Migrar e trocar a tarefa na janela autorizada
 

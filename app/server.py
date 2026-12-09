@@ -10,6 +10,8 @@ from typing import Callable
 from fastapi import FastAPI
 from sqlalchemy import text
 
+from app.ai_config import ai_client_from_environment, ai_settings_from_environment
+from app.services.assistant import AssistantSettings
 from app.auth import AuthSettings
 from app.control_database import ControlDatabase
 from app.mail import (
@@ -51,6 +53,8 @@ class CentralRuntime:
     account_access_service: AccountAccessService | None = None
     lead_intake_service: LeadIntakeService | None = None
     api_token_service: ApiTokenService | None = None
+    assistant_client: object | None = None
+    assistant_settings: AssistantSettings | None = None
 
     def control_is_ready(self) -> bool:
         try:
@@ -145,6 +149,8 @@ def bootstrap_runtime(
             settings=_tenant_router_settings(),
         )
         active_mail_sender = mail_sender or _default_mail_sender()
+        assistant_settings = ai_settings_from_environment(os.environ)
+        assistant_client = ai_client_from_environment(os.environ, read_secret=read_dpapi_secret_file)
         return CentralRuntime(
             control_database=active_control,
             tenant_router=router,
@@ -170,6 +176,8 @@ def bootstrap_runtime(
                 router,
                 security_audit=security_audit,
             ),
+            assistant_client=assistant_client,
+            assistant_settings=assistant_settings,
         )
     except Exception:
         if active_control is not None:
@@ -199,6 +207,8 @@ def create_app(
         account_access_service=active_runtime.account_access_service,
         lead_intake_service=active_runtime.lead_intake_service,
         api_token_service=active_runtime.api_token_service,
+        assistant_client=active_runtime.assistant_client,
+        assistant_settings=active_runtime.assistant_settings,
     )
     application.state.central_runtime = active_runtime
     application.add_event_handler("shutdown", active_runtime.dispose)

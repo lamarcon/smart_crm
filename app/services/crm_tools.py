@@ -448,6 +448,7 @@ class CrmOperations:
                         "quem": item.actor.name,
                         "resumo": item.summary,
                         **({"texto": item.details["text"]} if "text" in item.details else {}),
+                        **({"viaAssistente": True} if item.details.get("origin") == ASSISTANT_ORIGIN else {}),
                     }
                     for item in page.items
                 ]

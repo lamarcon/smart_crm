@@ -229,5 +229,20 @@ window.SMART_CRM_I18N['pt-PT'] = {
   "Cada token age como você: vê e altera só o que o seu perfil permite. Um token só de leitura não grava nada.": "Cada token age em seu nome: vê e altera apenas o que o seu perfil permite. Um token só de leitura não grava nada.",
   "· usuário, acesso do token e permissões": "· utilizador, acesso do token e permissões",
   "· um registro": "· um registo",
-  "Revogar o token “{p0}”? Os sistemas que o usam deixarão de acessar a API.": "Revogar o token “{p0}”? Os sistemas que o usam deixarão de aceder à API."
+  "Revogar o token “{p0}”? Os sistemas que o usam deixarão de acessar a API.": "Revogar o token “{p0}”? Os sistemas que o usam deixarão de aceder à API.",
+  "Pensando…": "A pensar…",
+  "Abrindo o registro…": "A abrir o registo…",
+  "Alterações só são gravadas depois que você clica em Confirmar.": "As alterações só são gravadas depois de clicar em Confirmar.",
+  "Banco da empresa temporariamente indisponível.": "Base de dados da empresa temporariamente indisponível.",
+  "Conferindo o seu perfil…": "A verificar o seu perfil…",
+  "Consultando o CRM…": "A consultar o CRM…",
+  "Lendo os funis…": "A ler os funis…",
+  "Pergunte sobre o uso do Smart Control ou sobre os seus dados. Ex.: “Quantos Negócios eu tenho em Proposta?”": "Pergunte sobre a utilização do Smart Control ou sobre os seus dados. Ex.: “Quantos Negócios tenho em Proposta?”",
+  "Preparando a alteração…": "A preparar a alteração…",
+  "Preparando a conversão…": "A preparar a conversão…",
+  "Preparando a criação…": "A preparar a criação…",
+  "Preparando a observação…": "A preparar a observação…",
+  "Registro não encontrado na sua visão atual.": "Registo não encontrado na sua vista atual.",
+  "Somando os Negócios…": "A somar os Negócios…",
+  "Também cadastra": "Também regista"
 };

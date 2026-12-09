@@ -9,7 +9,7 @@ from uuid import UUID
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Any, Callable, Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi import Path as FastAPIPath
@@ -106,6 +106,9 @@ from app.services.account_access import (
 )
 from app.services.auth import AuthenticationError, AuthService, SessionContext
 from app.api_v1 import register_api_v1
+from app.assistant_api import register_assistant
+from app.services.assistant import AssistantService, AssistantSettings
+from app.services.crm_tools import CrmOperations
 from app.services.api_tokens import (
     ApiTokenAuthorizationError,
     ApiTokenNotFoundError,
@@ -283,6 +286,8 @@ def create_app(
     exchange_rate_service: ExchangeRateService | None = None,
     lead_intake_service: LeadIntakeService | None = None,
     api_token_service: ApiTokenService | None = None,
+    assistant_client: Any | None = None,
+    assistant_settings: AssistantSettings | None = None,
 ) -> FastAPI:
     del settings
     active_exchange_rates = exchange_rate_service or ExchangeRateService()
@@ -398,6 +403,8 @@ def create_app(
                 "/api/lead-intake",
                 "/api/public",
                 "/api/me",
+                "/api/assistant",
+                "/mcp",
             )
         ):
             response.headers["Cache-Control"] = "no-store"
@@ -1545,6 +1552,20 @@ def create_app(
         token_service=api_token_service,
         workspace_service=service,
         pipeline_service=active_pipeline_service,
+        source_ip=source_ip,
+    )
+
+    crm_operations = CrmOperations(service, active_pipeline_service, active_activity_service)
+    register_assistant(
+        app,
+        assistant_service=(
+            AssistantService(tenant_router, crm_operations, assistant_client, settings=assistant_settings)
+            if assistant_client is not None and tenant_router is not None
+            else None
+        ),
+        authenticate=resolve_account_user,
+        token_service=api_token_service,
+        operations=crm_operations,
         source_ip=source_ip,
     )
 

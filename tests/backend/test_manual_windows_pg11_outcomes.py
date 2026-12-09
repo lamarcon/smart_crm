@@ -1510,3 +1510,60 @@ def test_initializer_requires_exactly_one_tenant_selection_and_runbook_uses_all(
     assert readme.index("## 5.3. Backup de todos os bancos") < readme.index(
         "## 6. Migrar e trocar a tarefa"
     )
+
+
+# --- In-app Assistant (Anthropic API key, optional) ------------------------------
+
+
+def _with_ai_key(tmp_path: Path, **changes: str) -> dict[str, str]:
+    key_file = tmp_path / "service-secrets" / "anthropic-api-key.bin"
+    write_service_secret(key_file, b"sk-ant-chave-ficticia-de-teste-0001", protect=True, broad_acl=False)
+    return smtp_values(SMART_CRM_ANTHROPIC_API_KEY_SECRET_FILE=str(key_file), **changes)
+
+
+def test_windows_startup_runs_without_the_assistant_key(tmp_path: Path):
+    result = run_start_validation(tmp_path, smtp_values())
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "SMART_CRM_ANTHROPIC_API_KEY_SECRET_FILE" not in valid_server_environment()
+
+
+def test_windows_startup_accepts_the_assistant_key_model_and_proxy(tmp_path: Path):
+    values = _with_ai_key(tmp_path, SMART_CRM_AI_MODEL="claude-sonnet-5-5", SMART_CRM_AI_HTTPS_PROXY="http://proxy.local:3128")
+    result = run_start_validation(tmp_path, values)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "smart crm environment: VALID" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"SMART_CRM_ANTHROPIC_API_KEY": "sk-ant-texto-puro"}, "set-anthropic-key.ps1"),
+        ({"SMART_CRM_AI_MODEL": "gpt-5"}, "SMART_CRM_AI_MODEL"),
+        ({"SMART_CRM_AI_HTTPS_PROXY": "proxy sem esquema"}, "SMART_CRM_AI_HTTPS_PROXY"),
+    ],
+)
+def test_windows_startup_rejects_invalid_assistant_settings(tmp_path: Path, changes: dict, message: str):
+    result = run_start_validation(tmp_path, _with_ai_key(tmp_path, **changes))
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert message in output
+    assert "sk-ant-texto-puro" not in output
+    assert "smart crm environment: VALID" not in output
+
+
+def test_windows_startup_rejects_assistant_options_without_the_key_or_a_missing_key(tmp_path: Path):
+    only_model = run_start_validation(tmp_path, smtp_values(SMART_CRM_AI_MODEL="claude-sonnet-5-5"))
+    assert only_model.returncode != 0 and "exigem SMART_CRM_ANTHROPIC_API_KEY_SECRET_FILE" in only_model.stdout + only_model.stderr
+    missing = tmp_path / "outra" / "service-secrets" / "anthropic-api-key.bin"
+    result = run_start_validation(tmp_path / "x", smtp_values(SMART_CRM_ANTHROPIC_API_KEY_SECRET_FILE=str(missing)))
+    assert result.returncode != 0 and "Segredo da Anthropic DPAPI ausente." in result.stdout + result.stderr
+    wrong = run_start_validation(tmp_path / "y", smtp_values(SMART_CRM_ANTHROPIC_API_KEY_SECRET_FILE=r"C:\Temp\chave.txt"))
+    assert wrong.returncode != 0 and "anthropic-api-key.bin" in wrong.stdout + wrong.stderr
+
+
+def test_bundle_ships_the_assistant_files_and_runbook():
+    runbook = (PROJECT_ROOT / "deploy/manual-windows-pg11/LEIA-ME.md").read_text(encoding="utf-8")
+    assert "## 5.4. Assistente de IA (opcional)" in runbook
+    assert "set-anthropic-key.ps1" in runbook and "-AiCheck" in runbook and "ai check: PASS" in runbook
+    apache = (PROJECT_ROOT / "deploy/manual-windows-pg11/httpd-sc2030.conf.example").read_text(encoding="utf-8")
+    assert apache.index('ProxyPass "/api/assistant/"') < apache.index('ProxyPass "/" ')

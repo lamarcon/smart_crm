@@ -116,7 +116,45 @@ function Get-SmartCrmEnvironmentAllowedKeys {
 
 function Get-SmartCrmOptionalEnvironmentKeys {
     # Allowed in server.env but not required.
-    return @("SMART_CRM_TRUSTED_PROXY_IPS")
+    return @("SMART_CRM_TRUSTED_PROXY_IPS") + @(Get-SmartCrmAiEnvironmentKeys)
+}
+
+function Get-SmartCrmAiEnvironmentKeys {
+    # The in-app Assistant (Anthropic API). All optional: without the key file
+    # the CRM runs normally and the Assistant stays hidden.
+    return @("SMART_CRM_ANTHROPIC_API_KEY_SECRET_FILE", "SMART_CRM_AI_MODEL", "SMART_CRM_AI_HTTPS_PROXY")
+}
+
+function Get-SmartCrmAnthropicKeySecretPath {
+    return "C:\ProgramData\SmartCRM\service-secrets\anthropic-api-key.bin"
+}
+
+function Assert-SmartCrmAiSettings {
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Settings,
+        [switch]$SkipDecryption
+    )
+    $keyFile = [string]$Settings["SMART_CRM_ANTHROPIC_API_KEY_SECRET_FILE"]
+    $model = [string]$Settings["SMART_CRM_AI_MODEL"]
+    $proxy = [string]$Settings["SMART_CRM_AI_HTTPS_PROXY"]
+    if (-not $keyFile) {
+        if ($model -or $proxy) {
+            throw "SMART_CRM_AI_MODEL e SMART_CRM_AI_HTTPS_PROXY exigem SMART_CRM_ANTHROPIC_API_KEY_SECRET_FILE."
+        }
+        return $false
+    }
+    if ((Split-Path -Leaf $keyFile) -ne "anthropic-api-key.bin" -or
+        (Split-Path -Leaf (Split-Path -Parent $keyFile)) -ne "service-secrets") {
+        throw "SMART_CRM_ANTHROPIC_API_KEY_SECRET_FILE deve apontar para service-secrets\anthropic-api-key.bin."
+    }
+    if ($model -and $model -cnotmatch "^claude-[a-z0-9.-]{1,80}$") {
+        throw "SMART_CRM_AI_MODEL invalido."
+    }
+    if ($proxy -and $proxy -notmatch "^https?://[^\s]+$") {
+        throw "SMART_CRM_AI_HTTPS_PROXY deve ser uma URL http(s)."
+    }
+    Assert-SmartCrmServiceSecretReadable -Path $keyFile -SkipDecryption:$SkipDecryption -Label "da Anthropic"
+    return $true
 }
 
 function ConvertTo-SmartCrmTrustedProxyList {
@@ -616,10 +654,11 @@ function Assert-SmartCrmServiceSecretReadable {
     param(
         [Parameter(Mandatory = $true)]
         [string]$Path,
-        [switch]$SkipDecryption
+        [switch]$SkipDecryption,
+        [string]$Label = "SMTP"
     )
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        throw "Segredo SMTP DPAPI ausente."
+        throw "Segredo $Label DPAPI ausente."
     }
     $broadPrincipals = @("S-1-1-0", "S-1-5-11", "S-1-5-32-545")
     foreach ($rule in @((Get-Acl -LiteralPath $Path).Access)) {
@@ -631,7 +670,7 @@ function Assert-SmartCrmServiceSecretReadable {
             $sid = ""
         }
         if ($sid -in $broadPrincipals) {
-            throw "O segredo SMTP DPAPI permite acesso amplo; restrinja a ACL."
+            throw "O segredo $Label DPAPI permite acesso amplo; restrinja a ACL."
         }
     }
     if ($SkipDecryption) { return }
@@ -645,11 +684,11 @@ function Assert-SmartCrmServiceSecretReadable {
         )
     }
     catch {
-        throw "Segredo SMTP DPAPI ilegivel para esta conta. Valide como SmartCRMService."
+        throw "Segredo $Label DPAPI ilegivel para esta conta. Valide como SmartCRMService."
     }
     try {
         if ($plain.Length -eq 0) {
-            throw "Segredo SMTP DPAPI vazio."
+            throw "Segredo $Label DPAPI vazio."
         }
     }
     finally {

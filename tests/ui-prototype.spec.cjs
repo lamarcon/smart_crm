@@ -120,6 +120,15 @@ async function waitForMockState(page, predicate, timeoutMs = 5000) {
   throw new Error('estado canônico mockado não atingiu a condição esperada');
 }
 
+async function waitUntil(predicate, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error('condição esperada não foi atingida');
+}
+
 async function waitForPipelineWrites(page, count, timeoutMs = 5000) {
   const api = apiByPage.get(page);
   const deadline = Date.now() + timeoutMs;
@@ -154,6 +163,7 @@ async function openFresh(options = {}) {
     userRequests: [], inviteDeliveryStatus: 'sent', userActionFailure: null, userActionGate: null,
     intakeKeys: [], intakeRequests: [], intakeFailure: null,
     apiTokens: [], apiTokenRequests: [],
+    assistantEnabled: Boolean(options.assistantEnabled), assistantScript: [], assistantRequests: [], assistantFailure: null,
     preferenceRequests: [], preferenceFailure: false,
     permissionRequests: [], permissionRoles: null, exportRequests: [],
     extraPipelines: clone(options.extraPipelines || []), pipelineRequests: [],
@@ -487,6 +497,28 @@ async function openFresh(options = {}) {
       return json(200, { token });
     }
     return json(404, { error: { code: 'not_found', message: 'Rota inexistente.' } });
+  });
+  await context.route('**/api/assistant/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    let body = null;
+    try { body = request.postDataJSON(); } catch (_) { body = null; }
+    api.assistantRequests.push({ method: request.method(), path: url.pathname, body });
+    const json = (status, payload) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(payload) });
+    if (url.pathname === '/api/assistant/status') return json(200, { enabled: api.assistantEnabled });
+    if (!api.assistantEnabled) return json(503, { error: { code: 'ai_disabled', message: 'O Assistente não está disponível nesta instalação.' } });
+    if (request.method() === 'POST' && url.pathname === '/api/assistant/conversations') return json(201, { id: 'conv-1', title: 'Nova conversa' });
+    if (request.method() === 'GET' && url.pathname === '/api/assistant/conversations') return json(200, { conversations: [{ id: 'conv-1', title: 'Cadastre a Beta', updatedAt: '2026-12-09T12:00:00Z' }] });
+    if (request.method() === 'POST' && /^\/api\/assistant\/(conversations\/[^/]+\/messages|actions\/[^/]+\/(confirm|cancel))$/.test(url.pathname)) {
+      if (api.assistantFailure) {
+        const failure = api.assistantFailure;
+        api.assistantFailure = null;
+        return json(failure.status, { error: { code: failure.code, message: failure.message } });
+      }
+      const events = api.assistantScript.shift() || [{ type: 'done' }];
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body: events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') });
+    }
+    return json(404, { error: { code: 'not_found', message: 'Conversa não encontrada.' } });
   });
   await context.route('**/api/lead-intake/**', async route => {
     const request = route.request();
@@ -5915,6 +5947,61 @@ async function storageEntries(page) {
     await sellerView.page.evaluate(() => showView('teams-admin'));
     assert.equal(await sellerView.page.locator('#page-teams-admin').isVisible(), false);
     await sellerView.context.close();
+  });
+
+  await run('ASSIST-01 conversa com o Assistente e só grava depois de Confirmar', async page => {
+    const api = apiByPage.get(page);
+    const toggle = page.locator('#assistantToggle');
+    await toggle.waitFor({ state: 'visible' });
+    await toggle.click();
+    assert.equal(await page.locator('#assistantPanel').isVisible(), true);
+    const pending = { id: 'act-1', status: 'pending', expiresAt: '2026-12-09T12:15:00Z', preview: { acao: 'criar', titulo: 'Criar Empresa', registro: 'E-9', campos: { id: 'E-9', name: 'Beta Corp', city: 'Curitiba' } } };
+    api.assistantScript.push([
+      { type: 'text', text: 'Vou propor o cadastro.' },
+      { type: 'tool', name: 'criar_registro' },
+      { type: 'action', ...pending },
+      { type: 'done', awaiting: 'confirmation' }
+    ]);
+    await page.locator('#assistantInput').fill('Cadastre a Beta Corp');
+    await page.locator('#assistantInput').press('Enter');
+    const card = page.locator('[data-assistant-card="act-1"]');
+    await card.waitFor();
+    assert.match(await card.innerText(), /Criar E-9/);
+    assert.match(await card.innerText(), /Nome: Beta Corp/);
+    assert.match(await card.innerText(), /Cidade: Curitiba/);
+    const sent = api.assistantRequests.find(item => item.path === '/api/assistant/conversations/conv-1/messages');
+    assert.deepEqual(sent.body, { text: 'Cadastre a Beta Corp' });
+    assert.equal(api.assistantRequests.some(item => item.path.includes('/confirm')), false);
+
+    const loadsBefore = api.workspaceLoads;
+    api.assistantScript.push([
+      { type: 'action', ...pending, status: 'confirmed', outcome: 'Alteração gravada.' },
+      { type: 'changed' },
+      { type: 'text', text: 'Pronto: a Beta Corp é a E-9.' },
+      { type: 'done' }
+    ]);
+    await card.getByRole('button', { name: 'Confirmar' }).click();
+    await page.locator('#assistantLog').getByText('Pronto: a Beta Corp').waitFor();
+    assert.match(await card.innerText(), /Gravada/);
+    assert.equal(await card.getByRole('button', { name: 'Confirmar' }).count(), 0);
+    assert.ok(api.assistantRequests.some(item => item.path === '/api/assistant/actions/act-1/confirm'));
+    await waitUntil(() => api.workspaceLoads > loadsBefore);
+    assert.equal(await page.locator('#assistantLog button.assistant-ref', { hasText: 'E-9' }).count(), 1);
+
+    api.assistantFailure = { status: 429, code: 'rate_limited', message: 'Muitas mensagens seguidas. Aguarde um minuto.' };
+    await page.locator('#assistantInput').fill('Mais uma');
+    await page.locator('#assistantSend').click();
+    await page.locator('#assistantLog').getByText('Muitas mensagens seguidas. Aguarde um minuto.').waitFor();
+
+    await page.getByRole('button', { name: 'Fechar o Assistente' }).click();
+    assert.equal(await page.locator('#assistantPanel').isVisible(), false);
+  }, { assistantEnabled: true });
+
+  await run('ASSIST-02 esconde o Assistente quando a IA não está configurada', async page => {
+    const api = apiByPage.get(page);
+    await waitUntil(() => api.assistantRequests.some(item => item.path === '/api/assistant/status'));
+    assert.equal(await page.locator('#assistantToggle').isVisible(), false);
+    assert.equal(await page.locator('#assistantPanel').isVisible(), false);
   });
 
   await run('BRAND-01 mostra Smart Control e agrupa o menu por módulo', async page => {

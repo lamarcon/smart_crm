@@ -48,6 +48,10 @@ REQUIRED_DEPLOYMENT_FILES = (
     Path("app/services/company_provisioning.py"),
     Path("deploy/manual-windows-pg11/create-company.ps1"),
     Path("deploy/manual-windows-pg11/backup-databases.ps1"),
+    Path("app/ai_cli.py"),
+    Path("app/assistant_api.py"),
+    Path("app/knowledge/pt-BR/01-visao-geral.md"),
+    Path("deploy/manual-windows-pg11/set-anthropic-key.ps1"),
 )
 IGNORED_PARTS = {"__pycache__", ".pytest_cache"}
 SAFE_VERSION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")

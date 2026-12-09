@@ -1,6 +1,6 @@
 # Mapa de melhorias — Smart Control
 
-Atualizado em 2026-12-07. Produção: **v0.8.0** (CT180074). Última versão publicada: **v0.8.1**.
+Atualizado em 2026-12-09. Produção: **v0.8.0** (CT180074). Última versão publicada: **v0.8.1**. Próxima: **v0.9.0** (criação de empresas + Assistente de IA), em preparação.
 
 Legenda de situação: ✅ pronto · 🔄 em andamento · ⏳ aguardando decisão · 📋 a fazer · ⏸ adiado
 
@@ -8,7 +8,7 @@ Legenda de situação: ✅ pronto · 🔄 em andamento · ⏳ aguardando decisã
 
 | # | Item | Situação | Observações |
 |---|---|---|---|
-| 1.1 | Deploy da v0.8.1 (recolher/expandir funis no menu) | 📋 | Pacote publicado; sem migração de banco |
+| 1.1 | Deploy da v0.8.1 (recolher/expandir funis no menu) | ➡️ | Vai junto no deploy da v0.9.0 |
 | 1.2 | Demais ajustes vistos no preview | ⏳ | Só "recolher funis" foi listado até agora |
 
 ## J. Jornada do cliente (do site até o CRM pronto)
@@ -22,11 +22,11 @@ Site BRBots → pagamento → cria a empresa (banco) → e-mail "crie sua senha"
 | # | Etapa | Situação | O que já existe hoje | O que falta |
 |---|---|---|---|---|
 | J1 | Contratação no site BRBots | ⏸ adiado | Nada no CRM | Formulário/checkout no site e integração com o meio de pagamento |
-| J2 | Criação automática da empresa | 🔄 | Comandos manuais no servidor: criar banco e usuário no Postgres, `register-tenant`, migrações e `resume-provisioning` | Juntar tudo num serviço automático, disparado pela compra, com repetição segura se algo falhar no meio |
-| J3 | E-mail para o comprador criar a senha | 🔄 | Convite por e-mail com link de definir senha (usado hoje para novos usuários) e SMTP em produção | Usar o mesmo fluxo para o primeiro administrador da empresa nova |
+| J2 | Criação automática da empresa | ✅ v0.9.0 | Comandos manuais no servidor: criar banco e usuário no Postgres, `register-tenant`, migrações e `resume-provisioning` | Juntar tudo num serviço automático, disparado pela compra, com repetição segura se algo falhar no meio |
+| J3 | E-mail para o comprador criar a senha | ✅ v0.9.0 | Convite por e-mail com link de definir senha (usado hoje para novos usuários) e SMTP em produção | Usar o mesmo fluxo para o primeiro administrador da empresa nova |
 | J4 | Primeiro acesso guiado | 📋 | Tela inicial padrão | Assistente de boas-vindas (dados da empresa, funil, convidar equipe) |
 | J5 | Pacotes e funcionalidades por plano | 📋 futuro | Permissões por perfil | Plano por empresa no banco de controle e liberação de módulos conforme o plano |
-| J6 | IA de apoio via MCP | 📋 | API v1 com tokens (base para o MCP) | Servidor MCP sobre a API + base de conhecimento com todos os processos do CRM |
+| J6 | IA de apoio via MCP | ✅ v0.9.0 | Assistente na tela (Claude pela API), endpoint MCP `/mcp/<empresa>` com token pessoal, base de conhecimento em `app/knowledge/pt-BR` | Revisar a base de conhecimento; acompanhar custo e uso |
 
 Decisões (2026-12-07):
 - **J1:** pagamento fica para depois. Até lá, a criação da empresa é disparada pela equipe BRBots (comando ou tela interna).
@@ -37,7 +37,14 @@ Andamento de J2 + J3 (branch `ai2/auto-provisioning`, sem versão ainda):
 - comando `create-company` e script `create-company.ps1`: cria a role e o banco `sc_<slug>`, guarda o segredo, registra, migra, ativa e envia o e-mail de boas-vindas "Criar minha senha"; rodar de novo retoma de onde parou ou reenvia o e-mail;
 - preparação única no servidor: roles `smartcrm_provisioner` e `smartcrm_tenants`, linhas no `pg_hba.conf` e segredo do provisionador (LEIA-ME, seção 10).
 - deploy com várias empresas: `initialize-and-test.ps1 -AllTenants` migra todas as empresas ativas ou inativas (se uma falhar, a tarefa web não é trocada) e o novo `backup-databases.ps1` faz o backup de `smartcrm`, `smartcrm_control` e de cada `sc_*`, com conferência e manifesto SHA-256 (LEIA-ME, seções 5.3 e 6).
-- **Falta:** gerar a versão, fazer a preparação única no servidor e criar a primeira empresa de teste em produção.
+- **Falta:** deploy da v0.9.0, preparação única no servidor e criar a primeira empresa de teste em produção.
+
+Andamento de J6 (v0.9.0):
+- Assistente (botão **✦ Assistente**): conversa em streaming, consulta os dados que o perfil do usuário vê e propõe criar/alterar registros, mover Negócios, observar e converter Leads; nada é gravado sem **Confirmar** (expira em 15 min); não exclui nem muda configurações; ações marcadas "via Assistente" na linha do tempo.
+- Decisões de 2026-12-08: Claude pela API da Anthropic (chave no cofre DPAPI do servidor), consultar e alterar com confirmação, todos os usuários.
+- Limites: 30 mensagens por minuto por usuário, até 12 passos por pergunta, teto de tokens por conversa; conversas apagadas após 90 dias; uso de tokens guardado por mensagem (base para J5).
+- MCP para IAs externas em `/mcp/<empresa>` com o token pessoal (token só leitura vê só as ferramentas de leitura).
+- **Falta:** criar a chave na Console da Anthropic, guardar com `set-anthropic-key.ps1`, `-AiCheck` e Apache com `timeout=300` para `/api/assistant/` (LEIA-ME, seção 5.4).
 
 Ordem: J2 + J3 (criar empresa automática e enviar o e-mail de senha) → J6 (MCP, base de conhecimento e chat na tela) → J4 → J1 (site e pagamento) → J5.
 
@@ -72,7 +79,6 @@ Ordem: J2 + J3 (criar empresa automática e enviar o e-mail de senha) → J6 (MC
 
 ## Ordem de trabalho
 
-1. Deploy da v0.8.1
-2. J2 + J3: criação automática da empresa com e-mail de senha
-3. J6: IA dentro do Smart Control (MCP + base de conhecimento + chat)
+1. Deploy da v0.9.0 (inclui v0.8.1, J2 + J3 e J6)
+2. J4: primeiro acesso guiado
 4. _(demais itens a definir)_

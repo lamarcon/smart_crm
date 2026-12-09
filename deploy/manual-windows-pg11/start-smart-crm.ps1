@@ -6,7 +6,8 @@ param(
     [string]$SmtpPasswordSecretFile = "C:\ProgramData\SmartCRM\service-secrets\smtp-password.bin",
     [switch]$ValidateOnly,
     [switch]$SkipSecretDecryption,
-    [string]$SmtpSmokeTo
+    [string]$SmtpSmokeTo,
+    [switch]$AiCheck
 )
 
 Set-StrictMode -Version Latest
@@ -47,6 +48,9 @@ function Read-SmartCrmEnvironment {
         $key = $Matches.Key
         if ($key -eq "SMART_CRM_SMTP_PASSWORD") {
             throw "A senha SMTP nao pode ficar no server.env; use set-smtp-password.ps1 (DPAPI)."
+        }
+        if ($key -eq "SMART_CRM_ANTHROPIC_API_KEY") {
+            throw "A chave da Anthropic nao pode ficar no server.env; use set-anthropic-key.ps1 (DPAPI)."
         }
         if ($key -notin $allowedKeys -and $key -notin $optionalKeys) { throw "Variavel nao permitida: $key" }
         if ($values.ContainsKey($key)) { throw "Variavel duplicada: $key" }
@@ -116,6 +120,13 @@ if ($SkipSecretDecryption -and -not $ValidateOnly) {
 Assert-SmartCrmServiceSecretReadable `
     -Path $settings.SMART_CRM_SMTP_PASSWORD_SECRET_FILE `
     -SkipDecryption:$SkipSecretDecryption
+$aiEnabled = Assert-SmartCrmAiSettings -Settings $settings -SkipDecryption:$SkipSecretDecryption
+foreach ($key in @(Get-SmartCrmAiEnvironmentKeys)) {
+    if ($settings.ContainsKey($key) -and $settings[$key]) { $runtimeKeys += $key }
+}
+if ($AiCheck -and ($ValidateOnly -or $SmtpSmokeTo -or -not $aiEnabled)) {
+    throw "-AiCheck exige a chave da Anthropic configurada e nao pode ser combinado com -ValidateOnly ou -SmtpSmokeTo."
+}
 if ($SmtpSmokeTo -and ($ValidateOnly -or $SmtpSmokeTo -notmatch "^[^@\s]+@[^@\s]+\.[^@\s]+$")) {
     throw "-SmtpSmokeTo exige um e-mail valido e nao pode ser combinado com -ValidateOnly."
 }
@@ -143,6 +154,20 @@ if ($SmtpSmokeTo) {
         Pop-Location
     }
     exit $smokeExit
+}
+if ($AiCheck) {
+    Push-Location $AppRoot
+    try {
+        & $python -m app.ai_cli check
+        $checkExit = $LASTEXITCODE
+    }
+    finally {
+        foreach ($key in $runtimeKeys) {
+            [Environment]::SetEnvironmentVariable($key, $null, "Process")
+        }
+        Pop-Location
+    }
+    exit $checkExit
 }
 New-Item -ItemType Directory -Path $LogDirectory -Force | Out-Null
 $logPath = Join-Path $LogDirectory "smart-crm.log"

@@ -174,5 +174,11 @@
   "O Smart Control da {company} está pronto e você é o administrador. Crie sua senha para entrar e convidar sua equipe.": "El Smart Control de {company} está listo y usted es el administrador. Cree su contraseña para entrar e invitar a su equipo.",
   "Criar minha senha": "Crear mi contraseña",
   "O link vale por 48 horas. Depois disso, peça um novo link ao suporte do Smart Control.": "El enlace es válido por 48 horas. Después, pida un nuevo enlace al soporte de Smart Control.",
-  "Enviado pelo Smart Control ao administrador da {company}. Se você não contratou o Smart Control, ignore este e-mail.": "Enviado por Smart Control al administrador de {company}. Si usted no contrató Smart Control, ignore este correo."
+  "Enviado pelo Smart Control ao administrador da {company}. Se você não contratou o Smart Control, ignore este e-mail.": "Enviado por Smart Control al administrador de {company}. Si usted no contrató Smart Control, ignore este correo.",
+  "Conversa não encontrada.": "Conversación no encontrada.",
+  "Ação não encontrada.": "Acción no encontrada.",
+  "Esta alteração já foi resolvida ou expirou.": "Este cambio ya fue resuelto o expiró.",
+  "Muitas mensagens seguidas. Aguarde um minuto.": "Demasiados mensajes seguidos. Espere un minuto.",
+  "O Assistente não está disponível nesta instalação.": "El Asistente no está disponible en esta instalación.",
+  "Escreva uma mensagem de até 8000 caracteres.": "Escriba un mensaje de hasta 8000 caracteres."
 }
