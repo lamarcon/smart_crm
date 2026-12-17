@@ -5901,6 +5901,12 @@ async function storageEntries(page) {
     await goTo(sellerView.page, 'API e tokens');
     await sellerView.page.locator('#page-api-tokens [data-api-token-empty]').waitFor();
     assert.equal(await sellerView.page.locator('[data-api-token-all]').count(), 0);
+    // Only administrators get write tokens, and every token expires.
+    const sellerAccess = await sellerView.page.locator('#apiTokenAccess option').evaluateAll(options => options.map(option => option.value));
+    assert.deepEqual(sellerAccess, ['read']);
+    await sellerView.page.getByText('Tokens que gravam são criados por administradores.').waitFor();
+    const validity = await sellerView.page.locator('#apiTokenExpires option').evaluateAll(options => options.map(option => option.value));
+    assert.deepEqual(validity, ['90', '30', '365']);
     await sellerView.context.close();
   });
 

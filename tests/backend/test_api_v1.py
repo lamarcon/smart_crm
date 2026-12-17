@@ -53,7 +53,8 @@ class ApiStack:
         self.cookies[who] = response.cookies[SESSION_COOKIE_NAME]
 
     def create_token(self, who: str = "admin", **fields) -> dict:
-        body = {"name": "Integração ERP", "access": "write", **fields}
+        # Only administrators may create write tokens; every token needs a validity.
+        body = {"name": "Integração ERP", "access": "write" if who == "admin" else "read", "expiresInDays": 90, **fields}
         response = self.client.post("/api/me/api-tokens", headers=self.signed_in(who), json=body)
         assert response.status_code == 201, response.text
         return response.json()
@@ -148,6 +149,8 @@ def test_token_fields_are_validated(stack: ApiStack) -> None:
         ({"name": "x" * 121, "access": "read"}, "name"),
         ({"name": "ERP", "access": "admin"}, "access"),
         ({"name": "ERP", "access": "read", "expiresInDays": 7}, "expiresInDays"),
+        ({"name": "ERP", "access": "read"}, "expiresInDays"),
+        ({"name": "ERP", "access": "read", "expiresInDays": None}, "expiresInDays"),
     ):
         response = stack.client.post("/api/me/api-tokens", headers=headers, json=body)
         assert response.status_code == 422, body
@@ -160,7 +163,7 @@ def test_management_needs_a_session_and_the_expected_origin(stack: ApiStack) -> 
     response = stack.client.post(
         "/api/me/api-tokens",
         headers={"cookie": stack.signed_in()["cookie"], "origin": "https://evil.example"},
-        json={"name": "ERP", "access": "read"},
+        json={"name": "ERP", "access": "read", "expiresInDays": 30},
     )
     assert response.status_code == 403
 
@@ -186,7 +189,7 @@ def test_each_user_sees_only_their_tokens_and_admins_see_and_revoke_all(stack: A
 def test_active_tokens_per_user_are_limited(stack: ApiStack) -> None:
     for index in range(MAX_ACTIVE_TOKENS_PER_USER):
         stack.create_token(name=f"Token {index}")
-    response = stack.client.post("/api/me/api-tokens", headers=stack.signed_in(), json={"name": "Mais um", "access": "read"})
+    response = stack.client.post("/api/me/api-tokens", headers=stack.signed_in(), json={"name": "Mais um", "access": "read", "expiresInDays": 30})
     assert response.status_code == 422
 
 
@@ -330,16 +333,65 @@ def test_a_seller_token_only_reaches_the_seller_records(stack: ApiStack) -> None
     admin = stack.bearer(stack.create_token()["secret"])
     seller = stack.bearer(stack.create_token("seller")["secret"])
     theirs = stack.client.post(f"{BASE}/leads", headers=admin, json={"name": "Do admin"}).json()
-    mine = stack.client.post(f"{BASE}/leads", headers=seller, json={"name": "Do vendedor"})
+    mine = stack.client.post(f"{BASE}/leads", headers=admin, json={"name": "Do vendedor", "responsibleId": stack.users["seller"]})
     assert mine.status_code == 201, mine.text
-    assert mine.json()["responsibleId"] == stack.users["seller"]
 
     visible = [item["id"] for item in stack.client.get(f"{BASE}/leads", headers=seller).json()["items"]]
     assert mine.json()["id"] in visible and theirs["id"] not in visible
     assert stack.client.get(f"{BASE}/leads/{theirs['id']}", headers=seller).status_code == 404
-    assert stack.client.patch(f"{BASE}/leads/{theirs['id']}", headers=seller, json={"name": "Invadido"}).status_code == 404
-    # Moving their own Lead to someone else is outside the seller's scope.
-    moved = stack.client.patch(f"{BASE}/leads/{mine.json()['id']}", headers=seller, json={"responsibleId": stack.users["admin"]})
-    assert moved.status_code == 403
+    # A seller's token never writes, not even their own records.
+    refused = stack.client.patch(f"{BASE}/leads/{mine.json()['id']}", headers=seller, json={"name": "Alterado"})
+    assert refused.status_code == 403 and refused.json()["error"]["code"] == "read_only_token"
     names = {item["id"]: item["name"] for item in stack.state().leads}
-    assert names[theirs["id"]] == "Do admin"
+    assert names[theirs["id"]] == "Do admin" and names[mine.json()["id"]] == "Do vendedor"
+
+
+# --- Token hardening (v0.9.0) -------------------------------------------------------------
+
+
+def test_only_administrators_create_write_tokens(stack: ApiStack) -> None:
+    response = stack.client.post(
+        "/api/me/api-tokens", headers=stack.signed_in("seller"), json={"name": "ERP", "access": "write", "expiresInDays": 30}
+    )
+    assert response.status_code == 422 and response.json()["error"]["field"] == "access"
+    assert stack.create_token("admin", access="write")["token"]["access"] == "write"
+
+
+def test_a_write_token_reads_only_once_its_owner_stops_being_administrator(stack: ApiStack) -> None:
+    secret = stack.create_token("admin", access="write")["secret"]
+    stack.run(lambda session: session.execute(update(CrmUser).where(CrmUser.id == stack.users["admin"]).values(role="Gestor")))
+    assert stack.client.get(f"{BASE}/me", headers=stack.bearer(secret)).json()["token"]["access"] == "read"
+    refused = stack.client.post(f"{BASE}/leads", headers=stack.bearer(secret), json={"name": "Via API"})
+    assert refused.status_code == 403 and refused.json()["error"]["code"] == "read_only_token"
+
+
+def test_legacy_tokens_without_validity_expire_a_year_after_creation(stack: ApiStack) -> None:
+    created = stack.create_token(access="read")
+    digest = token_digest(created["secret"])
+    stack.run(lambda session: session.execute(update(ApiToken).where(ApiToken.token_digest == digest).values(expires_at=None)))
+    listed = {item["id"]: item for item in stack.client.get("/api/me/api-tokens", headers=stack.signed_in()).json()["tokens"]}
+    assert listed[created["token"]["id"]]["expiresAt"] is not None
+    assert stack.client.get(f"{BASE}/me", headers=stack.bearer(created["secret"])).status_code == 200
+
+    old = datetime.now(timezone.utc) - timedelta(days=366)
+    stack.run(lambda session: session.execute(update(ApiToken).where(ApiToken.token_digest == digest).values(created_at=old)))
+    assert stack.client.get(f"{BASE}/me", headers=stack.bearer(created["secret"])).status_code == 401
+
+
+def test_records_read_per_hour_are_limited_per_token(stack: ApiStack, monkeypatch: pytest.MonkeyPatch) -> None:
+    admin = stack.bearer(stack.create_token()["secret"])
+    for index in range(3):
+        assert stack.client.post(f"{BASE}/leads", headers=admin, json={"name": f"Lead {index}"}).status_code == 201
+    monkeypatch.setattr(stack.service.read_limiter, "limit", 5)
+    reader = stack.bearer(stack.create_token(name="Leitor", access="read")["secret"])
+    lead_id = stack.client.get(f"{BASE}/leads?limit=3", headers=reader).json()["items"][0]["id"]  # 3 records
+    assert stack.client.get(f"{BASE}/leads/{lead_id}", headers=reader).status_code == 200  # 4
+    assert stack.client.get(f"{BASE}/me", headers=reader).status_code == 200  # not a record
+    assert stack.client.get(f"{BASE}/leads/{lead_id}", headers=reader).status_code == 200  # 5
+    blocked = stack.client.get(f"{BASE}/leads?limit=3", headers=reader)
+    assert blocked.status_code == 429 and blocked.json()["error"]["code"] == "read_limit"
+    assert blocked.headers["retry-after"] == "600"
+    assert any(event.get("outcome_code") == "read_quota" for event in stack.audit.events)
+    # Another token has its own budget, and writes do not count.
+    assert stack.client.get(f"{BASE}/leads?limit=3", headers=admin).status_code == 200
+    assert stack.client.post(f"{BASE}/leads", headers=admin, json={"name": "Mais um"}).status_code == 201

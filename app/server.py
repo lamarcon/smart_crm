@@ -132,6 +132,7 @@ def bootstrap_runtime(
     control_database_factory: Callable[[], ControlDatabase] = ControlDatabase,
     secret_provider: SecretProvider | None = None,
     mail_sender: MailSender | None = None,
+    ai_secret_reader: Callable[[str], str] | None = None,
 ) -> CentralRuntime:
     """Validate the control lineage and compose lazy tenant routing."""
 
@@ -150,7 +151,9 @@ def bootstrap_runtime(
         )
         active_mail_sender = mail_sender or _default_mail_sender()
         assistant_settings = ai_settings_from_environment(os.environ)
-        assistant_client = ai_client_from_environment(os.environ, read_secret=read_dpapi_secret_file)
+        assistant_client = ai_client_from_environment(
+            os.environ, read_secret=ai_secret_reader or read_dpapi_secret_file
+        )
         return CentralRuntime(
             control_database=active_control,
             tenant_router=router,

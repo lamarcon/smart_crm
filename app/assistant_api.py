@@ -26,11 +26,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import Receive, Scope, Send
 
 from app.services.api_tokens import (
+    RECORDS_READ_PER_HOUR,
     ApiTokenInvalidError,
     ApiTokenNotFoundError,
     ApiTokenRateLimitedError,
     ApiTokenReadOnlyError,
+    ApiTokenReadQuotaError,
     ApiTokenService,
+    count_records,
 )
 from app.services.assistant import (
     MESSAGE_MAX_CHARS,
@@ -261,6 +264,8 @@ class McpEndpoint:
                 with self.token_service.request(caller.slug, caller.raw_token, caller.source_ip, write=tool.write) as context:
                     ctx = ToolContext(context.principal, context.session, context.user_name, origin=MCP_ORIGIN if tool.write else None)
                     value = tool.run(self.operations, ctx, payload)
+                    if not tool.write:
+                        self.token_service.charge_reads(context, count_records(value))
                 return json.dumps(value, ensure_ascii=False, default=str), False
             except WorkspaceConflict:
                 if attempt == attempts - 1:
@@ -269,6 +274,12 @@ class McpEndpoint:
                 return error.message, True
             except _REJECTIONS as error:
                 return _rejection_message(error), True
+            except ApiTokenReadQuotaError:
+                return (
+                    f"Este token atingiu o limite de {RECORDS_READ_PER_HOUR} registros lidos por hora. "
+                    "Aguarde e tente de novo.",
+                    True,
+                )
             except ApiTokenRateLimitedError:
                 return "Muitas requisições. Aguarde um minuto.", True
             except (ApiTokenInvalidError, ApiTokenReadOnlyError, ApiTokenNotFoundError):

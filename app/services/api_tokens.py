@@ -11,6 +11,8 @@ characters. Requests are rate limited per token and wrong tokens per address.
 
 from __future__ import annotations
 
+import threading
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -39,6 +41,12 @@ TOKEN_LIMIT_PER_MINUTE = 120
 FAILED_ATTEMPTS_PER_IP = 20
 FAILED_WINDOW_SECONDS = 600
 RETRY_AFTER_SECONDS = 60
+# Records one token may read per hour (lists, searches, single records). Caps how
+# much a leaked token can copy; normal integrations stay far below it.
+RECORDS_READ_PER_HOUR = 2000
+READ_WINDOW_SECONDS = 3600
+# Tokens created before validity became mandatory expire this long after creation.
+LEGACY_TOKEN_LIFETIME = timedelta(days=365)
 LAST_USED_RESOLUTION = timedelta(minutes=1)
 
 
@@ -67,6 +75,10 @@ class ApiTokenInvalidError(ApiTokenError):
 
 class ApiTokenRateLimitedError(ApiTokenError):
     """Too many requests for this token or failed attempts from this address."""
+
+
+class ApiTokenReadQuotaError(ApiTokenRateLimitedError):
+    """The token read more records in the last hour than allowed."""
 
 
 class ApiTokenReadOnlyError(ApiTokenError):
@@ -107,6 +119,56 @@ class ApiRequestContext:
     user_name: str
 
 
+class WeightedWindowLimiter:
+    """In-memory sliding window that counts amounts (records), not hits."""
+
+    def __init__(self, limit: int, window_seconds: float, clock: Callable[[], float]) -> None:
+        self.limit = limit
+        self.window = window_seconds
+        self._clock = clock
+        self._events: dict[str, deque[tuple[float, int]]] = {}
+        self._lock = threading.Lock()
+
+    def charge(self, key: str, amount: int) -> bool:
+        """Adds ``amount``; False (and nothing added) when it would pass the limit."""
+
+        if amount <= 0:
+            return True
+        with self._lock:
+            now = self._clock()
+            if len(self._events) > 10_000:
+                for stale in [k for k, v in self._events.items() if not v or v[-1][0] <= now - self.window]:
+                    del self._events[stale]
+            events = self._events.setdefault(key, deque())
+            while events and events[0][0] <= now - self.window:
+                events.popleft()
+            if sum(amount for _, amount in events) + amount > self.limit:
+                return False
+            events.append((now, amount))
+            return True
+
+
+def effective_expiry(created_at: datetime | None, expires_at: datetime | None) -> datetime | None:
+    """Every token expires: legacy tokens without a date get one from their creation."""
+
+    if expires_at is not None:
+        return expires_at
+    return created_at + LEGACY_TOKEN_LIFETIME if created_at is not None else None
+
+
+def count_records(value: object) -> int:
+    """How many CRM records an API or MCP answer hands out."""
+
+    if isinstance(value, dict):
+        for key in ("items", "itens"):
+            items = value.get(key)
+            if isinstance(items, list):
+                return len(items)
+        if isinstance(value.get("registro"), dict):
+            return 1
+    return 0
+
+
 def token_digest(raw_token: str) -> str:
     return sha256(f"api-token\0{raw_token}".encode("utf-8")).hexdigest()
 
@@ -140,6 +202,7 @@ class ApiTokenService:
         self._token_factory = token_factory or (lambda: TOKEN_PREFIX + token_urlsafe(32))
         self.token_limiter = SlidingWindowLimiter(TOKEN_LIMIT_PER_MINUTE, 60, ticks)
         self.failure_limiter = SlidingWindowLimiter(FAILED_ATTEMPTS_PER_IP, FAILED_WINDOW_SECONDS, ticks)
+        self.read_limiter = WeightedWindowLimiter(RECORDS_READ_PER_HOUR, READ_WINDOW_SECONDS, ticks)
 
     # Shared helpers ---------------------------------------------------------------------
 
@@ -182,7 +245,7 @@ class ApiTokenService:
             hint=row.token_hint,
             created_at=row.created_at,
             last_used_at=row.last_used_at,
-            expires_at=row.expires_at,
+            expires_at=effective_expiry(row.created_at, row.expires_at),
             revoked_at=row.revoked_at,
         )
 
@@ -220,8 +283,12 @@ class ApiTokenService:
             raise ApiTokenValidationError("Informe um nome de até 120 caracteres.", "name")
         if access not in ACCESS_LEVELS:
             raise ApiTokenValidationError("Escolha o acesso: leitura ou leitura e escrita.", "access")
-        if expires_in_days is not None and expires_in_days not in EXPIRATION_DAYS:
-            raise ApiTokenValidationError("Escolha a validade: 30, 90 ou 365 dias, ou sem validade.", "expiresInDays")
+        if expires_in_days not in EXPIRATION_DAYS:
+            raise ApiTokenValidationError("Escolha a validade: 30, 90 ou 365 dias.", "expiresInDays")
+        if access == "write" and not can_perform_action(actor, Action.MANAGE_USERS):
+            raise ApiTokenValidationError(
+                "Só administradores podem criar tokens de leitura e escrita. Crie um token só de leitura.", "access"
+            )
         now = self._clock()
         raw_token = self._token_factory()
         with self._router.tenant_session_scope(tenant_id) as session:
@@ -255,7 +322,7 @@ class ApiTokenService:
                 access=str(access),
                 token_digest=token_digest(raw_token),
                 token_hint=raw_token[-4:],
-                expires_at=now + timedelta(days=int(expires_in_days)) if expires_in_days else None,
+                expires_at=now + timedelta(days=int(expires_in_days)),
             )
             session.add(row)
             session.flush()
@@ -342,7 +409,8 @@ class ApiTokenService:
                 select(ApiToken).where(ApiToken.workspace_id == workspace_id, ApiToken.token_digest == digest)
             )
             owner = None
-            if row is not None and row.revoked_at is None and (row.expires_at is None or row.expires_at > now):
+            expiry = effective_expiry(row.created_at, row.expires_at) if row is not None else None
+            if row is not None and row.revoked_at is None and expiry is not None and expiry > now:
                 owner = session.scalar(
                     select(CrmUser).where(
                         CrmUser.workspace_id == workspace_id,
@@ -350,14 +418,11 @@ class ApiTokenService:
                         CrmUser.deleted_at.is_(None),
                     )
                 )
+            principal = None
+            access = "read"
             if owner is None or owner.status != "Ativo" or owner.role not in CURRENT_ROLES:
                 rejection = "invalid_token"
-            elif write and row.access != "write":
-                rejection = "read_only"
-            if rejection is None:
-                if row.last_used_at is None or now - row.last_used_at >= LAST_USED_RESOLUTION:
-                    row.last_used_at = now
-                    session.flush()
+            else:
                 principal = PrincipalScope(
                     tenant_id=tenant.id,
                     workspace_id=workspace_id,
@@ -367,14 +432,34 @@ class ApiTokenService:
                     auth_version=owner.auth_version,
                     permissions=read_role_permissions(session, workspace_id, owner.role),
                 )
+                # Writing needs a write token whose owner is (still) an administrator;
+                # otherwise the token only reads.
+                if row.access == "write" and can_perform_action(principal, Action.MANAGE_USERS):
+                    access = "write"
+                if write and access != "write":
+                    rejection = "read_only"
+            if rejection is None:
+                if row.last_used_at is None or now - row.last_used_at >= LAST_USED_RESOLUTION:
+                    row.last_used_at = now
+                    session.flush()
                 yield ApiRequestContext(
-                    principal=principal, session=session, token_id=str(row.id), access=row.access, user_name=owner.name
+                    principal=principal, session=session, token_id=str(row.id), access=access, user_name=owner.name
                 )
                 return
         if rejection == "read_only":
             self._record("api_token.rejected", tenant.id, None, "read_only", digest)
             raise ApiTokenReadOnlyError("read token used to write")
         self._reject(tenant.id, source_ip, "invalid_token")
+
+
+    def charge_reads(self, context: ApiRequestContext, records: int) -> None:
+        """Counts records handed out by one call against the token's hourly budget."""
+
+        if records <= 0:
+            return
+        if not self.read_limiter.charge(context.token_id, records):
+            self._record("api_token.rejected", context.principal.tenant_id, context.principal.user_id, "read_quota", context.token_id)
+            raise ApiTokenReadQuotaError("hourly read limit reached")
 
 
 def token_view_payload(view: ApiTokenView, now: datetime) -> dict:

@@ -23,13 +23,16 @@ from pydantic import ValidationError
 from app.policies import permission_scope
 from app.schemas import WorkspaceReferenceError
 from app.services.api_tokens import (
+    RECORDS_READ_PER_HOUR,
     RETRY_AFTER_SECONDS,
     ApiRequestContext,
     ApiTokenInvalidError,
     ApiTokenNotFoundError,
     ApiTokenRateLimitedError,
     ApiTokenReadOnlyError,
+    ApiTokenReadQuotaError,
     ApiTokenService,
+    count_records,
 )
 from app.services.crm_tools import MODULES, CrmOperations, CrmToolError, ToolContext
 from app.services.pipeline import DealPipelineService
@@ -47,6 +50,7 @@ MAX_BODY_BYTES = 256 * 1024
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 SAVE_ATTEMPTS = 3
+READ_QUOTA_RETRY_AFTER_SECONDS = 600
 # Errors raised by the shared CRM operations carry status, code and message.
 ApiError = CrmToolError
 
@@ -74,7 +78,10 @@ def register_api_v1(
         for attempt in range(attempts):
             try:
                 with token_service.request(slug, raw_token, source_ip(request), write=write) as context:
-                    return operation(context)
+                    result = operation(context)
+                    if not write:
+                        token_service.charge_reads(context, count_records(result))
+                    return result
             except WorkspaceConflict:
                 if attempt == attempts - 1:
                     raise ApiError(409, "version_conflict", "O workspace mudou durante a gravação. Tente de novo.") from None
@@ -85,6 +92,14 @@ def register_api_v1(
             result = await run_in_threadpool(run, request, slug, write=write, operation=operation)
         except ApiError as error:
             return _error(error.status, error.code, error.message, **error.details)
+        except ApiTokenReadQuotaError:
+            response = _error(
+                429,
+                "read_limit",
+                f"Este token atingiu o limite de {RECORDS_READ_PER_HOUR} registros lidos por hora. Aguarde e tente de novo.",
+            )
+            response.headers["Retry-After"] = str(READ_QUOTA_RETRY_AFTER_SECONDS)
+            return response
         except ApiTokenRateLimitedError:
             response = _error(429, "rate_limited", "Muitas requisições. Aguarde e tente novamente.")
             response.headers["Retry-After"] = str(RETRY_AFTER_SECONDS)
@@ -194,7 +209,9 @@ def register_api_v1(
             return _error(404, "not_found", "Recurso não encontrado.")
 
         def operation(context: ApiRequestContext) -> dict:
-            return operations.get_record(tool_context(context), module, record_id)
+            record = operations.get_record(tool_context(context), module, record_id)
+            token_service.charge_reads(context, 1)
+            return record
 
         return await call(request, tenant_slug, write=False, operation=operation)
 

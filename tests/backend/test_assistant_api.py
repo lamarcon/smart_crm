@@ -54,7 +54,7 @@ class Stack:
         return {"origin": ORIGIN, "cookie": f"{SESSION_COOKIE_NAME}={self.cookies[who]}"}
 
     def token(self, access: str, who: str = "admin") -> str:
-        response = self.client.post("/api/me/api-tokens", headers=self.headers(who), json={"name": "IA", "access": access})
+        response = self.client.post("/api/me/api-tokens", headers=self.headers(who), json={"name": "IA", "access": access, "expiresInDays": 30})
         assert response.status_code == 201, response.text
         return response.json()["secret"]
 
@@ -215,3 +215,16 @@ def test_mcp_lists_tools_by_token_access_and_runs_them(stack: Stack) -> None:
 
     invalid = _result(stack.mcp(read_token, "tools/call", {"name": "buscar_registros", "arguments": {"modulo": "planetas"}}))
     assert invalid["isError"] is True
+
+
+def test_mcp_reads_count_against_the_token_hourly_record_limit(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import api_tokens
+
+    monkeypatch.setattr(api_tokens.WeightedWindowLimiter, "charge", lambda self, key, amount: amount <= 0)
+    token = stack.token("read")
+    search = {"name": "buscar_registros", "arguments": {"modulo": "companies"}}
+    stack.mcp(stack.token("write"), "tools/call", {"name": "criar_registro", "arguments": {"modulo": "companies", "campos": {"name": "Limite Ltda"}}})
+    blocked = _result(stack.mcp(token, "tools/call", search))
+    assert blocked["isError"] is True and "registros lidos por hora" in blocked["content"][0]["text"]
+    # Calls that hand out no record are not limited.
+    assert _result(stack.mcp(token, "tools/call", {"name": "meu_perfil", "arguments": {}}))["isError"] is False

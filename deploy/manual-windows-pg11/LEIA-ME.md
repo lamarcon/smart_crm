@@ -469,6 +469,12 @@ O resultado obrigatorio e `ai check: PASS model=...`. Falhas mostram so um codig
 
 **Desligar:** remova a linha `SMART_CRM_ANTHROPIC_API_KEY_SECRET_FILE` do `server.env` e reinicie a tarefa. **Trocar a chave:** revogue a antiga na Console, rode `set-anthropic-key.ps1` de novo e reinicie a tarefa. **Rollback para release anterior a 0.9.0:** remova as linhas `SMART_CRM_AI_*`/`SMART_CRM_ANTHROPIC_*` antes, porque releases antigas recusam chaves desconhecidas.
 
+Tokens pessoais (API v1 e MCP) a partir da v0.9.0:
+
+- so administradores criam tokens de leitura e escrita; os demais perfis criam so leitura. Um token de escrita cujo dono deixou de ser administrador passa a so ler;
+- todo token vence (30, 90 ou 365 dias). Tokens antigos criados "sem validade" vencem 1 ano depois da criacao; avise os clientes que usam integracoes para criar um token novo antes disso;
+- cada token le no maximo 2.000 registros por hora (listas, buscas e registros abertos). Ao passar, a resposta e 429 (`read_limit`) e o evento `api_token.rejected` / `read_quota` vai para a auditoria do banco de controle.
+
 ## 6. Migrar e trocar a tarefa na janela autorizada
 
 Este passo altera os dois schemas e troca a tarefa que atende a porta 8080. Execute somente dentro da janela aprovada.

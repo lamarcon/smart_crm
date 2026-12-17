@@ -8,6 +8,7 @@ import select
 import socket
 import socketserver
 import threading
+from pathlib import Path
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -229,7 +230,12 @@ def create_app():  # noqa: ANN201 - Uvicorn factory contract
     """Create the real central app with a Linux-safe, local-only secret provider."""
 
     _start_proxy()
-    runtime = bootstrap_runtime(secret_provider=EnvironmentSecretProvider())
+    # Local preview only: the Assistant key comes from a Docker secret file
+    # (production reads it from a DPAPI file, which Linux does not have).
+    runtime = bootstrap_runtime(
+        secret_provider=EnvironmentSecretProvider(),
+        ai_secret_reader=lambda path: Path(path).read_text(encoding="utf-8").strip(),
+    )
     return create_runtime_app(runtime=runtime)
 
 
