@@ -471,7 +471,7 @@ O resultado obrigatorio e `ai check: PASS model=...`. Falhas mostram so um codig
 
 Tokens pessoais (API v1 e MCP) a partir da v0.9.0:
 
-- so administradores criam tokens de leitura e escrita; os demais perfis criam so leitura. Um token de escrita cujo dono deixou de ser administrador passa a so ler;
+- qualquer usuario cria tokens de leitura ou de leitura e escrita. O token herda as permissoes do perfil do dono (proprios, equipe ou todos, por modulo e acao) e acompanha mudancas no perfil;
 - todo token vence (30, 90 ou 365 dias). Tokens antigos criados "sem validade" vencem 1 ano depois da criacao; avise os clientes que usam integracoes para criar um token novo antes disso;
 - cada token le no maximo 2.000 registros por hora (listas, buscas e registros abertos). Ao passar, a resposta e 429 (`read_limit`) e o evento `api_token.rejected` / `read_quota` vai para a auditoria do banco de controle.
 

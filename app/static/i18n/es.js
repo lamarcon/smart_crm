@@ -864,7 +864,6 @@ window.SMART_CRM_I18N['es'] = {
   "Nenhum token criado.": "Ningún token creado.",
   "Mostrar os tokens de todos os usuários": "Mostrar los tokens de todos los usuarios",
   "Cada token age como você: vê e altera só o que o seu perfil permite. Um token só de leitura não grava nada. Todo token vence e pode ler até 2.000 registros por hora.": "Cada token actúa como tú: ve y cambia solo lo que tu perfil permite. Un token de solo lectura no graba nada. Todo token vence y puede leer hasta 2.000 registros por hora.",
-  "Tokens que gravam são criados por administradores.": "Los tokens que graban los crean los administradores.",
   "Novo token": "Nuevo token",
   "Nome do token": "Nombre del token",
   "Ex.: Integração ERP": "Ej.: Integración ERP",

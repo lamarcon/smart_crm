@@ -285,10 +285,6 @@ class ApiTokenService:
             raise ApiTokenValidationError("Escolha o acesso: leitura ou leitura e escrita.", "access")
         if expires_in_days not in EXPIRATION_DAYS:
             raise ApiTokenValidationError("Escolha a validade: 30, 90 ou 365 dias.", "expiresInDays")
-        if access == "write" and not can_perform_action(actor, Action.MANAGE_USERS):
-            raise ApiTokenValidationError(
-                "Só administradores podem criar tokens de leitura e escrita. Crie um token só de leitura.", "access"
-            )
         now = self._clock()
         raw_token = self._token_factory()
         with self._router.tenant_session_scope(tenant_id) as session:
@@ -432,9 +428,9 @@ class ApiTokenService:
                     auth_version=owner.auth_version,
                     permissions=read_role_permissions(session, workspace_id, owner.role),
                 )
-                # Writing needs a write token whose owner is (still) an administrator;
-                # otherwise the token only reads.
-                if row.access == "write" and can_perform_action(principal, Action.MANAGE_USERS):
+                # A write token writes with its owner's current profile: every save is
+                # still checked record by record (own, team or all) by WorkspaceService.
+                if row.access == "write":
                     access = "write"
                 if write and access != "write":
                     rejection = "read_only"

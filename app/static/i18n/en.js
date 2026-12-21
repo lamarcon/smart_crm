@@ -864,7 +864,6 @@ window.SMART_CRM_I18N['en'] = {
   "Nenhum token criado.": "No tokens yet.",
   "Mostrar os tokens de todos os usuários": "Show every user's tokens",
   "Cada token age como você: vê e altera só o que o seu perfil permite. Um token só de leitura não grava nada. Todo token vence e pode ler até 2.000 registros por hora.": "Each token acts as you: it sees and changes only what your profile allows. A read-only token never writes. Every token expires and can read up to 2,000 records per hour.",
-  "Tokens que gravam são criados por administradores.": "Tokens that write are created by administrators.",
   "Novo token": "New token",
   "Nome do token": "Token name",
   "Ex.: Integração ERP": "E.g. ERP integration",

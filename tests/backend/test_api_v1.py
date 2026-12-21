@@ -53,8 +53,8 @@ class ApiStack:
         self.cookies[who] = response.cookies[SESSION_COOKIE_NAME]
 
     def create_token(self, who: str = "admin", **fields) -> dict:
-        # Only administrators may create write tokens; every token needs a validity.
-        body = {"name": "Integração ERP", "access": "write" if who == "admin" else "read", "expiresInDays": 90, **fields}
+        # Every token needs a validity; any user may create a write token.
+        body = {"name": "Integração ERP", "access": "write", "expiresInDays": 90, **fields}
         response = self.client.post("/api/me/api-tokens", headers=self.signed_in(who), json=body)
         assert response.status_code == 201, response.text
         return response.json()
@@ -329,40 +329,58 @@ def test_bodies_must_be_json_objects(stack: ApiStack) -> None:
     assert stack.client.post(f"{BASE}/leads", headers=headers, content=b"x" * (256 * 1024 + 1)).status_code == 413
 
 
-def test_a_seller_token_only_reaches_the_seller_records(stack: ApiStack) -> None:
+def test_a_seller_write_token_only_reaches_the_seller_records(stack: ApiStack) -> None:
     admin = stack.bearer(stack.create_token()["secret"])
     seller = stack.bearer(stack.create_token("seller")["secret"])
     theirs = stack.client.post(f"{BASE}/leads", headers=admin, json={"name": "Do admin"}).json()
-    mine = stack.client.post(f"{BASE}/leads", headers=admin, json={"name": "Do vendedor", "responsibleId": stack.users["seller"]})
+    mine = stack.client.post(f"{BASE}/leads", headers=seller, json={"name": "Do vendedor"})
     assert mine.status_code == 201, mine.text
+    assert mine.json()["responsibleId"] == stack.users["seller"]
 
     visible = [item["id"] for item in stack.client.get(f"{BASE}/leads", headers=seller).json()["items"]]
     assert mine.json()["id"] in visible and theirs["id"] not in visible
     assert stack.client.get(f"{BASE}/leads/{theirs['id']}", headers=seller).status_code == 404
-    # A seller's token never writes, not even their own records.
-    refused = stack.client.patch(f"{BASE}/leads/{mine.json()['id']}", headers=seller, json={"name": "Alterado"})
-    assert refused.status_code == 403 and refused.json()["error"]["code"] == "read_only_token"
+    # The token writes with the seller's profile: their own records only.
+    assert stack.client.patch(f"{BASE}/leads/{theirs['id']}", headers=seller, json={"name": "Invadido"}).status_code == 404
+    assert stack.client.delete(f"{BASE}/leads/{theirs['id']}", headers=seller).status_code == 404
+    edited = stack.client.patch(f"{BASE}/leads/{mine.json()['id']}", headers=seller, json={"name": "Alterado"})
+    assert edited.status_code == 200, edited.text
+    # Moving their own Lead to someone else is outside the seller's scope.
+    moved = stack.client.patch(f"{BASE}/leads/{mine.json()['id']}", headers=seller, json={"responsibleId": stack.users["admin"]})
+    assert moved.status_code == 403
+    # Sellers cannot create products, and neither can their token.
+    product = stack.client.post(f"{BASE}/products", headers=seller, json={"name": "Plano", "price": 10})
+    assert product.status_code == 403 and product.json()["error"]["code"] == "forbidden"
     names = {item["id"]: item["name"] for item in stack.state().leads}
-    assert names[theirs["id"]] == "Do admin" and names[mine.json()["id"]] == "Do vendedor"
+    assert names[theirs["id"]] == "Do admin" and names[mine.json()["id"]] == "Alterado"
 
 
 # --- Token hardening (v0.9.0) -------------------------------------------------------------
 
 
-def test_only_administrators_create_write_tokens(stack: ApiStack) -> None:
-    response = stack.client.post(
-        "/api/me/api-tokens", headers=stack.signed_in("seller"), json={"name": "ERP", "access": "write", "expiresInDays": 30}
-    )
-    assert response.status_code == 422 and response.json()["error"]["field"] == "access"
-    assert stack.create_token("admin", access="write")["token"]["access"] == "write"
+def test_every_user_creates_write_tokens(stack: ApiStack) -> None:
+    created = stack.create_token("seller", access="write")
+    assert created["token"]["access"] == "write"
+    me = stack.client.get(f"{BASE}/me", headers=stack.bearer(created["secret"])).json()
+    assert me["token"]["access"] == "write"
 
 
-def test_a_write_token_reads_only_once_its_owner_stops_being_administrator(stack: ApiStack) -> None:
-    secret = stack.create_token("admin", access="write")["secret"]
-    stack.run(lambda session: session.execute(update(CrmUser).where(CrmUser.id == stack.users["admin"]).values(role="Gestor")))
-    assert stack.client.get(f"{BASE}/me", headers=stack.bearer(secret)).json()["token"]["access"] == "read"
-    refused = stack.client.post(f"{BASE}/leads", headers=stack.bearer(secret), json={"name": "Via API"})
-    assert refused.status_code == 403 and refused.json()["error"]["code"] == "read_only_token"
+def test_a_write_token_follows_its_owner_profile_changes(stack: ApiStack) -> None:
+    admin = stack.bearer(stack.create_token()["secret"])
+    seller = stack.bearer(stack.create_token("seller")["secret"])
+    theirs = stack.client.post(f"{BASE}/leads", headers=admin, json={"name": "Do admin"}).json()
+    assert stack.client.patch(f"{BASE}/leads/{theirs['id']}", headers=seller, json={"name": "Antes"}).status_code == 404
+
+    def set_role(who: str, role: str) -> None:
+        stack.run(lambda session: session.execute(update(CrmUser).where(CrmUser.id == stack.users[who]).values(role=role)))
+
+    set_role("seller", "Administrador")
+    promoted = stack.client.patch(f"{BASE}/leads/{theirs['id']}", headers=seller, json={"name": "Depois"})
+    assert promoted.status_code == 200, promoted.text
+    set_role("seller", "Vendedor")
+    assert stack.client.patch(f"{BASE}/leads/{theirs['id']}", headers=seller, json={"name": "De novo"}).status_code == 404
+    names = {item["id"]: item["name"] for item in stack.state().leads}
+    assert names[theirs["id"]] == "Depois"
 
 
 def test_legacy_tokens_without_validity_expire_a_year_after_creation(stack: ApiStack) -> None:

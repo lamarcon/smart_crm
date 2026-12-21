@@ -5,7 +5,7 @@
 - Quem tem a permissão de exportar baixa a lista filtrada em planilha, com os campos personalizados e a coluna Funil.
 
 ## API v1 e tokens pessoais
-- Na tela **API e tokens**, cada usuário cria tokens pessoais só de leitura; tokens de leitura e escrita só administradores criam (e um token de escrita de quem deixou de ser administrador passa a só ler). Todo token vence em 30, 90 ou 365 dias. O token aparece uma única vez; depois só dá para revogar.
+- Na tela **API e tokens**, cada usuário cria tokens pessoais só de leitura ou de leitura e escrita. O token herda as permissões do perfil de quem o criou: se o perfil só altera os próprios Negócios, o token também só altera os próprios Negócios. Se o perfil mudar, o token passa a seguir o perfil novo. Todo token vence em 30, 90 ou 365 dias. O token aparece uma única vez; depois só dá para revogar.
 - A API fica em `/api/v1/<empresa>/<módulo>` (leads, contacts, companies, deals, products, pipelines, me) e age com as permissões atuais do dono do token. Limite de 120 requisições por minuto e de 2.000 registros lidos por hora por token (resposta 429 ao passar).
 - O mesmo token conecta IAs externas pelo MCP em `/mcp/<empresa>`.
 

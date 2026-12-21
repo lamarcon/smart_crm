@@ -227,7 +227,6 @@ window.SMART_CRM_I18N['pt-PT'] = {
   "Usuário": "Utilizador",
   "Mostrar os tokens de todos os usuários": "Mostrar os tokens de todos os utilizadores",
   "Cada token age como você: vê e altera só o que o seu perfil permite. Um token só de leitura não grava nada. Todo token vence e pode ler até 2.000 registros por hora.": "Cada token age em seu nome: vê e altera apenas o que o seu perfil permite. Um token só de leitura não grava nada. Todo o token expira e pode ler até 2.000 registos por hora.",
-  "Tokens que gravam são criados por administradores.": "Os tokens que gravam são criados pelos administradores.",
   "· usuário, acesso do token e permissões": "· utilizador, acesso do token e permissões",
   "· um registro": "· um registo",
   "Revogar o token “{p0}”? Os sistemas que o usam deixarão de acessar a API.": "Revogar o token “{p0}”? Os sistemas que o usam deixarão de aceder à API.",

@@ -44,7 +44,7 @@ Andamento de J6 (v0.9.0):
 - Decisões de 2026-12-08: Claude pela API da Anthropic (chave no cofre DPAPI do servidor), consultar e alterar com confirmação, todos os usuários.
 - Limites: 30 mensagens por minuto por usuário, até 12 passos por pergunta, teto de tokens por conversa; conversas apagadas após 90 dias; uso de tokens guardado por mensagem (base para J5).
 - MCP para IAs externas em `/mcp/<empresa>` com o token pessoal (token só leitura vê só as ferramentas de leitura).
-- Reforço dos tokens (2026-12-17): só administradores criam tokens de escrita, validade obrigatória (tokens antigos sem validade vencem 1 ano após a criação) e limite de 2.000 registros lidos por hora por token, com registro na auditoria ao estourar.
+- Reforço dos tokens (2026-12-17): validade obrigatória (tokens antigos sem validade vencem 1 ano após a criação) e limite de 2.000 registros lidos por hora por token, com registro na auditoria ao estourar. Depois (2026-12-21): qualquer usuário cria token de escrita, que herda as permissões do perfil do dono registro a registro.
 - **Falta:** criar a chave na Console da Anthropic, guardar com `set-anthropic-key.ps1`, `-AiCheck` e Apache com `timeout=300` para `/api/assistant/` (LEIA-ME, seção 5.4).
 
 Ordem: J2 + J3 (criar empresa automática e enviar o e-mail de senha) → J6 (MCP, base de conhecimento e chat na tela) → J4 → J1 (site e pagamento) → J5.

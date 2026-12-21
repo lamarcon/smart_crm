@@ -228,3 +228,14 @@ def test_mcp_reads_count_against_the_token_hourly_record_limit(stack: Stack, mon
     assert blocked["isError"] is True and "registros lidos por hora" in blocked["content"][0]["text"]
     # Calls that hand out no record are not limited.
     assert _result(stack.mcp(token, "tools/call", {"name": "meu_perfil", "arguments": {}}))["isError"] is False
+
+
+def test_a_seller_write_token_writes_through_mcp_only_within_the_seller_profile(stack: Stack) -> None:
+    seller = stack.token("write", who="seller")
+    tools = {tool["name"] for tool in _result(stack.mcp(seller, "tools/list"))["tools"]}
+    assert "alterar_registro" in tools
+    created = _result(stack.mcp(seller, "tools/call", {"name": "criar_registro", "arguments": {"modulo": "companies", "campos": {"name": "Do Vendedor Ltda"}}}))
+    assert created["isError"] is False and "Do Vendedor Ltda" in stack.companies()
+    # Sellers cannot create products, and neither can their token.
+    product = _result(stack.mcp(seller, "tools/call", {"name": "criar_registro", "arguments": {"modulo": "products", "campos": {"name": "Plano", "price": 10}}}))
+    assert product["isError"] is True
